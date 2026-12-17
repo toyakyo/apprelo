@@ -1,0 +1,266 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace AppRelo.Core;
+
+/// <summary>Win32 calls that .NET does not expose directly.</summary>
+internal static class Native
+{
+    public const uint IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
+    public const uint IO_REPARSE_TAG_SYMLINK = 0xA000000C;
+
+    private const int ERROR_REQUEST_ABORTED = 1235;
+    private const uint COPY_FILE_FAIL_IF_EXISTS = 0x00000001;
+    private const uint PROGRESS_CONTINUE = 0;
+    private const uint PROGRESS_CANCEL = 1;
+
+    private const uint GENERIC_WRITE = 0x40000000;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    private const uint FSCTL_SET_REPARSE_POINT = 0x000900A4;
+
+    /// <summary>Adds the \\?\ prefix so Win32 calls accept paths longer than MAX_PATH.</summary>
+    public static string LongPath(string path)
+    {
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) return path;
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return @"\\?\UNC\" + path[2..];
+        return @"\\?\" + path;
+    }
+
+    // ---------------------------------------------------------------- CopyFileEx
+
+    private delegate uint CopyProgressRoutine(long totalFileSize, long totalBytesTransferred, long streamSize,
+        long streamBytesTransferred, uint streamNumber, uint callbackReason, IntPtr sourceFile, IntPtr destinationFile, IntPtr data);
+
+    [DllImport("kernel32.dll", EntryPoint = "CopyFileExW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CopyFileEx(string existingFileName, string newFileName, CopyProgressRoutine? progressRoutine,
+        IntPtr data, IntPtr cancel, uint copyFlags);
+
+    /// <summary>
+    /// Copies one file with CopyFileEx, which also copies attributes, the last-write time and alternate data streams.
+    /// <paramref name="onBytes"/> receives the number of new bytes copied since the previous call.
+    /// </summary>
+    public static void CopyFile(string source, string destination, Action<long> onBytes, CancellationToken token)
+    {
+        long previous = 0;
+        CopyProgressRoutine routine = (total, transferred, _, _, _, _, _, _, _) =>
+        {
+            long delta = transferred - previous;
+            previous = transferred;
+            if (delta > 0) onBytes(delta);
+            return token.IsCancellationRequested ? PROGRESS_CANCEL : PROGRESS_CONTINUE;
+        };
+        bool ok = CopyFileEx(LongPath(source), LongPath(destination), routine, IntPtr.Zero, IntPtr.Zero, COPY_FILE_FAIL_IF_EXISTS);
+        int error = Marshal.GetLastWin32Error();
+        GC.KeepAlive(routine);
+        if (ok) return;
+        if (error == ERROR_REQUEST_ABORTED || token.IsCancellationRequested) throw new OperationCanceledException(token);
+        throw new IOException($"無法複製「{source}」：{new Win32Exception(error).Message}", new Win32Exception(error));
+    }
+
+    // ---------------------------------------------------------------- reparse tag
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WIN32_FIND_DATA
+    {
+        public FileAttributes dwFileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+        public uint nFileSizeHigh;
+        public uint nFileSizeLow;
+        public uint dwReserved0;
+        public uint dwReserved1;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string cFileName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string cAlternateFileName;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "FindFirstFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr FindFirstFile(string fileName, out WIN32_FIND_DATA data);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindClose(IntPtr handle);
+
+    /// <summary>Returns the reparse tag of a path, or 0 when it is not a reparse point.</summary>
+    public static uint GetReparseTag(string path)
+    {
+        IntPtr handle = FindFirstFile(LongPath(path.TrimEnd('\\')), out var data);
+        if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), $"無法讀取「{path}」的屬性");
+        FindClose(handle);
+        return (data.dwFileAttributes & FileAttributes.ReparsePoint) != 0 ? data.dwReserved0 : 0;
+    }
+
+    // ---------------------------------------------------------------- junction creation
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
+        uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, byte[] inBuffer, int inBufferSize,
+        IntPtr outBuffer, int outBufferSize, out int bytesReturned, IntPtr overlapped);
+
+    /// <summary>
+    /// Creates a directory junction at <paramref name="link"/> pointing to the absolute path <paramref name="target"/>.
+    /// Built directly with FSCTL_SET_REPARSE_POINT so paths with spaces or quotes never pass through cmd.exe.
+    /// </summary>
+    public static void CreateJunction(string link, string target)
+    {
+        target = Path.GetFullPath(target);
+        if (target.Length > 3) target = target.TrimEnd('\\');
+        string substitute = @"\??\" + target;
+        string print = target;
+        byte[] substituteBytes = Encoding.Unicode.GetBytes(substitute);
+        byte[] printBytes = Encoding.Unicode.GetBytes(print);
+        int pathBufferLength = substituteBytes.Length + 2 + printBytes.Length + 2;
+        int dataLength = 8 + pathBufferLength;
+        if (dataLength > ushort.MaxValue) throw new PathTooLongException("連結目標路徑過長。");
+
+        var buffer = new byte[8 + dataLength];
+        using (var writer = new BinaryWriter(new MemoryStream(buffer)))
+        {
+            writer.Write(IO_REPARSE_TAG_MOUNT_POINT);
+            writer.Write((ushort)dataLength);
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);                              // SubstituteNameOffset
+            writer.Write((ushort)substituteBytes.Length);         // SubstituteNameLength
+            writer.Write((ushort)(substituteBytes.Length + 2));   // PrintNameOffset
+            writer.Write((ushort)printBytes.Length);              // PrintNameLength
+            writer.Write(substituteBytes);
+            writer.Write((ushort)0);
+            writer.Write(printBytes);
+            writer.Write((ushort)0);
+        }
+
+        Directory.CreateDirectory(link);
+        try
+        {
+            using var handle = CreateFile(LongPath(link), GENERIC_WRITE, 0, IntPtr.Zero, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), $"無法開啟「{link}」");
+            if (!DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer, buffer.Length, IntPtr.Zero, 0, out _, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"無法在「{link}」建立 Junction");
+        }
+        catch
+        {
+            try { Directory.Delete(link, false); } catch { /* leave it; caller reports the original error */ }
+            throw;
+        }
+    }
+
+    // ---------------------------------------------------------------- volume identity
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumePathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumePathName(string fileName, StringBuilder volumePathName, int bufferLength);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumeNameForVolumeMountPointW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPoint(string volumeMountPoint, StringBuilder volumeName, int bufferLength);
+
+    /// <summary>
+    /// Returns the volume GUID path (\\?\Volume{...}\) that holds <paramref name="path"/> or its nearest existing parent,
+    /// or null when Windows cannot name it (for example a subst drive or a network share).
+    /// </summary>
+    public static string? GetVolumeId(string path)
+    {
+        string probe = Path.GetFullPath(path);
+        while (!Directory.Exists(probe) && Path.GetDirectoryName(probe) is { } parent) probe = parent;
+        var mount = new StringBuilder(1024);
+        if (!GetVolumePathName(probe, mount, mount.Capacity)) return null;
+        var name = new StringBuilder(64);
+        return GetVolumeNameForVolumeMountPoint(mount.ToString(), name, name.Capacity) ? name.ToString() : null;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "QueryDosDeviceW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint QueryDosDevice(string deviceName, StringBuilder targetPath, int max);
+
+    /// <summary>True when the drive letter of <paramref name="path"/> was made with subst (it maps to a folder, not a volume).</summary>
+    public static bool IsSubstDrive(string path)
+    {
+        string root = Path.GetPathRoot(Path.GetFullPath(path)) ?? "";
+        if (root.Length < 2 || root[1] != ':') return false;
+        var target = new StringBuilder(1024);
+        return QueryDosDevice(root[..2], target, target.Capacity) > 0 && target.ToString().StartsWith(@"\??\", StringComparison.Ordinal);
+    }
+
+    // ---------------------------------------------------------------- Restart Manager
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RM_UNIQUE_PROCESS
+    {
+        public int dwProcessId;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct RM_PROCESS_INFO
+    {
+        public RM_UNIQUE_PROCESS Process;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+        public int ApplicationType;
+        public uint AppStatus;
+        public uint TSSessionId;
+        [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+    }
+
+    private const int ERROR_MORE_DATA = 234;
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    private static extern int RmStartSession(out uint sessionHandle, int sessionFlags, StringBuilder sessionKey);
+
+    [DllImport("rstrtmgr.dll")]
+    private static extern int RmEndSession(uint sessionHandle);
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    private static extern int RmRegisterResources(uint sessionHandle, uint files, string[] fileNames, uint applications,
+        IntPtr processes, uint services, string[]? serviceNames);
+
+    [DllImport("rstrtmgr.dll")]
+    private static extern int RmGetList(uint sessionHandle, out uint procInfoNeeded, ref uint procInfo,
+        [In, Out] RM_PROCESS_INFO[]? affectedApps, ref uint rebootReasons);
+
+    /// <summary>
+    /// Lists running processes and services that hold any of the given files open.
+    /// Returns null when Restart Manager could not perform the check.
+    /// </summary>
+    public static IReadOnlyList<(int Pid, string Name)>? FindLockingProcesses(IReadOnlyList<string> files)
+    {
+        var result = new List<(int, string)>();
+        if (files.Count == 0) return result;
+        var key = new StringBuilder(33);
+        if (RmStartSession(out uint session, 0, key) != 0) return null;
+        try
+        {
+            const int batch = 1000;
+            for (int i = 0; i < files.Count; i += batch)
+            {
+                var chunk = files.Skip(i).Take(batch).ToArray();
+                if (RmRegisterResources(session, (uint)chunk.Length, chunk, 0, IntPtr.Zero, 0, null) != 0) return null;
+            }
+            uint needed = 0, count = 0, reasons = 0;
+            int rc = RmGetList(session, out needed, ref count, null, ref reasons);
+            for (int attempt = 0; rc == ERROR_MORE_DATA && attempt < 3; attempt++)
+            {
+                // The list can grow between calls, so ask again with a little headroom.
+                var info = new RM_PROCESS_INFO[needed + 8];
+                count = (uint)info.Length;
+                rc = RmGetList(session, out needed, ref count, info, ref reasons);
+                if (rc == 0)
+                    for (int i = 0; i < count; i++)
+                        result.Add((info[i].Process.dwProcessId,
+                            string.IsNullOrWhiteSpace(info[i].strServiceShortName) ? info[i].strAppName : $"{info[i].strAppName}（服務 {info[i].strServiceShortName}）"));
+            }
+            if (rc != 0) return null;
+        }
+        finally { RmEndSession(session); }
+        return result;
+    }
+}

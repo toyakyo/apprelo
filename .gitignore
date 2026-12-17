@@ -4,3 +4,4 @@ obj/
 *.user
 *.suo
 *.apprelo-backup-*
+*.apprelo-restore-*
