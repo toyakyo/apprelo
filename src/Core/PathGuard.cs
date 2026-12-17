@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace AppRelo.Core;
 
 /// <summary>Refuses folders that must never be relocated with a link.</summary>
@@ -12,6 +14,23 @@ internal static class PathGuard
     [
         "System Volume Information", "Recovery", "Boot", "PerfLogs", "Config.Msi", "Documents and Settings",
     ];
+
+    private static readonly Regex VersionDirectoryName = new(
+        @"^(?:v)?\d+(?:\.\d+){1,4}(?:[-+][0-9A-Za-z][0-9A-Za-z.-]*)?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Returns a warning when a selected install path appears to be a version-specific directory.</summary>
+    public static string? VersionedFolderWarning(string path, string? displayVersion = null)
+    {
+        string leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+        string version = displayVersion?.Trim() ?? "";
+        bool matchesDisplayVersion = version.Length > 0
+            && (leaf.Equals(version, StringComparison.OrdinalIgnoreCase)
+                || leaf.Equals("v" + version.TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase));
+        if (!matchesDisplayVersion && !VersionDirectoryName.IsMatch(leaf)) return null;
+
+        return $"路徑最後一層「{leaf}」看起來是版本號資料夾。若更新程式在產品父資料夾建立新版本目錄，這個連結只涵蓋目前版本，新版本仍可能寫入原磁碟。請先確認更新程式支援此安裝方式；若要改搬父資料夾，請確認裡面沒有其他程式或共用元件。建議優先使用軟體原廠提供的搬移或更新方式。";
+    }
 
     /// <summary>Returns a reason when <paramref name="path"/> is in a protected area, otherwise null.</summary>
     public static string? ProtectedReason(string path)
