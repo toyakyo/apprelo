@@ -138,7 +138,7 @@ internal static class Native
             writer.Write((ushort)0);
         }
 
-        Directory.CreateDirectory(link);
+        CreateDirectoryExclusive(link);
         try
         {
             using var handle = CreateFile(LongPath(link), GENERIC_WRITE, 0, IntPtr.Zero, OPEN_EXISTING,
@@ -153,6 +153,71 @@ internal static class Native
             throw;
         }
     }
+
+    // ---------------------------------------------------------------- exclusive creation and folder identity
+
+    private const int ERROR_ALREADY_EXISTS = 183;
+    private const uint FILE_READ_ATTRIBUTES = 0x80;
+    private const uint FILE_SHARE_ALL = 0x7;
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateDirectoryW(string pathName, IntPtr securityAttributes);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out BY_HANDLE_FILE_INFORMATION information);
+
+    /// <summary>
+    /// Creates <paramref name="path"/> and fails if it already exists, unlike Directory.CreateDirectory which
+    /// silently succeeds. Missing parent folders are created normally; AppRelo never deletes those.
+    /// </summary>
+    public static void CreateDirectoryExclusive(string path)
+    {
+        path = Path.GetFullPath(path).TrimEnd('\\');
+        string? parent = Path.GetDirectoryName(path);
+        if (parent is not null) Directory.CreateDirectory(parent);
+        if (CreateDirectoryW(LongPath(path), IntPtr.Zero)) return;
+        int error = Marshal.GetLastWin32Error();
+        if (error == ERROR_ALREADY_EXISTS)
+            throw new IOException($"「{path}」已經存在（可能是別的程式剛建立的），為了不動到既有資料，已停止。");
+        throw new Win32Exception(error, $"無法建立「{path}」");
+    }
+
+    /// <summary>
+    /// Returns an identity for the folder itself (volume serial and NTFS file index), or null if it cannot be read.
+    /// A folder that is deleted and re-created at the same path gets a different identity, so recording it right
+    /// after creation lets cleanup prove a folder is still the one AppRelo made.
+    /// </summary>
+    public static string? GetDirectoryId(string path)
+    {
+        using var handle = CreateFile(LongPath(Path.GetFullPath(path).TrimEnd('\\')), FILE_READ_ATTRIBUTES, FILE_SHARE_ALL,
+            IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        if (handle.IsInvalid) return null;
+        if (!GetFileInformationByHandle(handle, out var info)) return null;
+        if ((info.FileAttributes & (uint)FileAttributes.Directory) == 0) return null;
+        if ((info.FileAttributes & (uint)FileAttributes.ReparsePoint) != 0) return null;
+        return $"{info.VolumeSerialNumber:X8}-{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
+    }
+
+    /// <summary>True only when <paramref name="path"/> is a real folder whose identity matches <paramref name="expectedId"/>.</summary>
+    public static bool IsSameDirectory(string path, string? expectedId)
+        => expectedId is not null && GetDirectoryId(path) is { } id && string.Equals(id, expectedId, StringComparison.Ordinal);
 
     // ---------------------------------------------------------------- volume identity
 

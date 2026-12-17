@@ -11,6 +11,7 @@
 - Detects programs holding the folder's files open before moving or restoring.
 - Junctions are created natively instead of through `cmd /c mklink`, which broke on paths with spaces.
 - Single instance, version shown in the title, per-monitor DPI.
+- The new folder and the rollback's temporary folder are created exclusively (creation fails if the path already exists), and their NTFS identity is journaled. Automatic cleanup, interrupted-operation recovery and "delete new-location copy" only delete a folder whose identity still matches, so a folder created by another program at the same path is never removed.
 
 ## 0.1.0
 

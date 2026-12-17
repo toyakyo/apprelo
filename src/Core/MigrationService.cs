@@ -61,8 +61,12 @@ internal sealed class MigrationService(Journal journal, Action<string> log)
         bool createdTarget = false;
         try
         {
-            Directory.CreateDirectory(target);
+            // Fails if anything appeared at the target since the check above, so a folder created by someone
+            // else is never mistaken for ours. Its identity is recorded so later cleanup can prove ownership.
+            Native.CreateDirectoryExclusive(target);
             createdTarget = true;
+            string? targetId = Native.GetDirectoryId(target);
+            journal.Update(record, r => r.TargetId = targetId);
             var copyMeter = new ProgressMeter(progress, "複製中", manifest.TotalBytes, manifest.FileCount);
             TreeCopier.Copy(manifest, target, copyMeter.AddBytes, copyMeter.SetFiles, log, token);
             copyMeter.Flush();
@@ -92,7 +96,7 @@ internal sealed class MigrationService(Journal journal, Action<string> log)
         {
             bool cancelled = ex is OperationCanceledException;
             log(cancelled ? "已取消，正在清除未完成的副本…" : $"失敗：{ex.Message}。正在清除未完成的副本…");
-            string cleanup = createdTarget ? TryDeleteCopy(target) : "";
+            string cleanup = createdTarget ? TryDeleteCopy(record) : "";
             journal.Update(record, r =>
             {
                 r.Status = cancelled ? OperationStatus.Cancelled : OperationStatus.Failed;
@@ -112,7 +116,7 @@ internal sealed class MigrationService(Journal journal, Action<string> log)
         }
         catch (Exception ex)
         {
-            string cleanup = TryDeleteCopy(target);
+            string cleanup = TryDeleteCopy(record);
             string message = $"無法把原目錄改名為備份，通常是還有程式在使用它：{ex.Message}";
             journal.Update(record, r => { r.Status = OperationStatus.Failed; r.LastError = message + cleanup; r.TargetDeleted = cleanup.Length == 0; });
             throw new IOException(message + cleanup, ex);
@@ -133,7 +137,7 @@ internal sealed class MigrationService(Journal journal, Action<string> log)
                 if (Directory.Exists(source) && (new DirectoryInfo(source).Attributes & FileAttributes.ReparsePoint) != 0)
                     Directory.Delete(source, false);
                 Directory.Move(record.Backup, source);
-                message += "。原目錄已復原" + TryDeleteCopy(target);
+                message += "。原目錄已復原" + TryDeleteCopy(record);
                 journal.Update(record, r => { r.Status = OperationStatus.Failed; r.LastError = message; });
             }
             catch (Exception restore)
@@ -150,9 +154,19 @@ internal sealed class MigrationService(Journal journal, Action<string> log)
         return record;
     }
 
-    /// <summary>Removes a partial copy. Returns an empty string on success, or a note for the user.</summary>
-    private string TryDeleteCopy(string target)
+    /// <summary>
+    /// Removes a partial copy, but only if the folder at the target is still the one this run created.
+    /// Returns an empty string on success, or a note for the user.
+    /// </summary>
+    private string TryDeleteCopy(OperationRecord record)
     {
+        string target = record.Target;
+        if (!Directory.Exists(target) && !File.Exists(target)) return "";
+        if (!Native.IsSameDirectory(target, record.TargetId))
+        {
+            log($"「{target}」無法確認是這次建立的資料夾，為了安全沒有刪除。");
+            return $"（「{target}」無法確認是這次建立的資料夾，沒有自動刪除，請手動確認）";
+        }
         try { SafeDelete.Tree(target); return ""; }
         catch (Exception ex)
         {

@@ -58,6 +58,7 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
             x.Status = OperationStatus.InProgress;
             x.Phase = mode == RollbackMode.FromTarget ? "RollbackCopying" : "RollbackSwitching";
             x.RestoreFrom = restoreFrom;
+            x.RestoreFromId = null;
             x.LastError = null;
         });
 
@@ -67,8 +68,10 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
             bool created = false;
             try
             {
-                Directory.CreateDirectory(restoreFrom);
+                Native.CreateDirectoryExclusive(restoreFrom);
                 created = true;
+                string? restoreId = Native.GetDirectoryId(restoreFrom);
+                journal.Update(r, x => x.RestoreFromId = restoreId);
                 var manifest = TreeScanner.Scan(r.Target, token);
                 var meter = new ProgressMeter(progress, "複製回原位置", manifest.TotalBytes, manifest.FileCount);
                 TreeCopier.Copy(manifest, restoreFrom, meter.AddBytes, meter.SetFiles, log, token);
@@ -83,13 +86,12 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
             }
             catch (Exception ex)
             {
-                if (created)
-                    try { SafeDelete.Tree(restoreFrom); } catch (Exception del) { log($"未能刪除暫存資料夾「{restoreFrom}」：{del.Message}"); }
+                if (created) TryDeleteRestoreCopy(r, restoreFrom);
                 journal.Update(r, x =>
                 {
                     x.Status = OperationStatus.Completed;
                     x.Phase = "Done";
-                    x.RestoreFrom = null;
+                    x.RestoreFrom = null; x.RestoreFromId = null;
                     x.LastError = ex is OperationCanceledException ? null : "上次還原失敗：" + ex.Message;
                 });
                 throw;
@@ -105,10 +107,9 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
         catch (Exception ex)
         {
             string note = "";
-            if (mode == RollbackMode.FromTarget)
-                try { SafeDelete.Tree(restoreFrom); } catch (Exception del) { note = $"（暫存資料夾「{restoreFrom}」未能刪除）"; log(del.Message); }
+            if (mode == RollbackMode.FromTarget) note = TryDeleteRestoreCopy(r, restoreFrom);
             string message = $"無法移除原路徑的連結（可能有程式正在使用）：{ex.Message}。沒有任何變動。{note}";
-            journal.Update(r, x => { x.Status = OperationStatus.Completed; x.Phase = "Done"; x.RestoreFrom = null; x.LastError = message; });
+            journal.Update(r, x => { x.Status = OperationStatus.Completed; x.Phase = "Done"; x.RestoreFrom = null; x.RestoreFromId = null; x.LastError = message; });
             throw new IOException(message, ex);
         }
         try
@@ -129,10 +130,9 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
             if (relinked)
             {
                 string note = "";
-                if (mode == RollbackMode.FromTarget)
-                    try { SafeDelete.Tree(restoreFrom); } catch (Exception del) { note = $"（暫存資料夾「{restoreFrom}」未能刪除）"; log(del.Message); }
+                if (mode == RollbackMode.FromTarget) note = TryDeleteRestoreCopy(r, restoreFrom);
                 string message = $"無法把資料放回原路徑：{ex.Message}。已重新建立連結，程式可照常使用。{note}";
-                journal.Update(r, x => { x.Status = OperationStatus.Completed; x.Phase = "Done"; x.RestoreFrom = null; x.LastError = message; });
+                journal.Update(r, x => { x.Status = OperationStatus.Completed; x.Phase = "Done"; x.RestoreFrom = null; x.RestoreFromId = null; x.LastError = message; });
                 throw new IOException(message, ex);
             }
             string stuck = $"無法把資料放回原路徑（{ex.Message}），也無法重新建立連結。原路徑目前是空的；資料在「{restoreFrom}」，新目錄「{r.Target}」也還在。請按「處理中斷」。";
@@ -145,12 +145,25 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
             x.Status = OperationStatus.RolledBack;
             x.Phase = "Done";
             if (mode == RollbackMode.FromBackup) x.BackupDeleted = true; // the backup became the original again
-            x.RestoreFrom = null;
+            x.RestoreFrom = null; x.RestoreFromId = null;
             x.LastError = null;
         });
         log($"已還原：{r.Source}");
         if (mode == RollbackMode.FromTarget && BackupAvailable(r))
             log($"舊備份仍保留在「{r.Backup}」，確認沒問題後可在紀錄中刪除。");
+    }
+
+    /// <summary>Removes the temporary copy a rollback made, only while it is still the folder that rollback created.</summary>
+    private string TryDeleteRestoreCopy(OperationRecord r, string restoreFrom)
+    {
+        if (!Directory.Exists(restoreFrom)) return "";
+        if (!Native.IsSameDirectory(restoreFrom, r.RestoreFromId))
+        {
+            log($"暫存資料夾「{restoreFrom}」無法確認是這次建立的，為了安全沒有刪除。");
+            return $"（暫存資料夾「{restoreFrom}」無法確認是這次建立的，沒有自動刪除）";
+        }
+        try { SafeDelete.Tree(restoreFrom); return ""; }
+        catch (Exception del) { log($"未能刪除暫存資料夾「{restoreFrom}」：{del.Message}"); return $"（暫存資料夾「{restoreFrom}」未能刪除）"; }
     }
 
     /// <summary>Deletes the retained backup once the user is satisfied with a completed move, or after a rollback from the new location.</summary>
@@ -175,6 +188,9 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
         if (r.Status != OperationStatus.RolledBack) throw new InvalidOperationException("只有「已還原」的紀錄可以刪除新目錄的副本。");
         if (Inspect(r) != LinkHealth.NotALink) throw new InvalidOperationException("原路徑不是一般資料夾，為了安全不刪除新目錄。");
         if (!Directory.Exists(r.Target)) { journal.Update(r, x => x.TargetDeleted = true); return; }
+        // Records from 0.1 have no identity; for those the user's confirmation is all we have.
+        if (r.TargetId is not null && !Native.IsSameDirectory(r.Target, r.TargetId))
+            throw new InvalidOperationException($"「{r.Target}」已經不是當初搬移建立的資料夾（可能被刪除後重建），為了安全不刪除。");
         log($"刪除新目錄的副本：{r.Target}");
         SafeDelete.Tree(r.Target);
         journal.Update(r, x => x.TargetDeleted = true);
@@ -188,30 +204,39 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
         var sourceInfo = new DirectoryInfo(r.Source);
         bool sourceIsFolder = sourceInfo.Exists && (sourceInfo.Attributes & FileAttributes.ReparsePoint) == 0;
         bool backupExists = r.Backup.Length > 0 && Directory.Exists(r.Backup);
-        bool targetExists = Directory.Exists(r.Target);
+        bool targetExists = Directory.Exists(r.Target) || File.Exists(r.Target);
+        // Only a folder whose identity still matches the one this operation created is ever deleted automatically.
+        bool targetOwned = targetExists && Native.IsSameDirectory(r.Target, r.TargetId);
+        string keptNote = $"「{r.Target}」無法確認是這次搬移建立的資料夾，不會自動刪除，請手動確認。";
 
         if (sourceIsFolder && !backupExists)
         {
-            return new RecoveryPlan(
-                targetExists ? $"原目錄沒有被動到。將刪除未完成的副本「{r.Target}」。" : "原目錄沒有被動到，也沒有留下副本。將把紀錄標為失敗。",
+            string description = !targetExists ? "原目錄沒有被動到，也沒有留下副本。將把紀錄標為失敗。"
+                : targetOwned ? $"原目錄沒有被動到。將刪除未完成的副本「{r.Target}」。"
+                : "原目錄沒有被動到。將把紀錄標為失敗。" + keptNote;
+            return new RecoveryPlan(description,
                 logLine =>
                 {
-                    if (targetExists) SafeDelete.Tree(r.Target);
-                    journal.Update(r, x => { x.Status = OperationStatus.Failed; x.TargetDeleted = true; x.LastError = "中斷後已清除未完成的副本。"; });
-                    logLine("已清除中斷的搬移。");
+                    bool ownedNow = targetExists && Native.IsSameDirectory(r.Target, r.TargetId);
+                    if (ownedNow) SafeDelete.Tree(r.Target);
+                    bool gone = !targetExists || ownedNow;
+                    journal.Update(r, x => { x.Status = OperationStatus.Failed; x.TargetDeleted = gone; x.LastError = gone ? "中斷後已清除未完成的副本。" : "中斷後原目錄完好。" + keptNote; });
+                    logLine(gone ? "已清除中斷的搬移。" : "已把紀錄標為失敗。" + keptNote);
                 });
         }
         if (!sourceInfo.Exists && backupExists)
         {
             return new RecoveryPlan(
                 $"中斷時原目錄已改名為備份，但連結還沒建立。將把「{r.Backup}」改回原路徑"
-                    + (targetExists ? $"，並刪除副本「{r.Target}」。" : "。"),
+                    + (!targetExists ? "。" : targetOwned ? $"，並刪除副本「{r.Target}」。" : "。" + keptNote),
                 logLine =>
                 {
                     Directory.Move(r.Backup, r.Source);
-                    if (targetExists) SafeDelete.Tree(r.Target);
-                    journal.Update(r, x => { x.Status = OperationStatus.Failed; x.BackupDeleted = true; x.TargetDeleted = targetExists; x.LastError = "中斷後已把原目錄放回。"; });
-                    logLine("原目錄已放回。");
+                    bool ownedNow = targetExists && Native.IsSameDirectory(r.Target, r.TargetId);
+                    if (ownedNow) SafeDelete.Tree(r.Target);
+                    bool gone = !targetExists || ownedNow;
+                    journal.Update(r, x => { x.Status = OperationStatus.Failed; x.BackupDeleted = true; x.TargetDeleted = gone; x.LastError = "中斷後已把原目錄放回。" + (gone ? "" : keptNote); });
+                    logLine("原目錄已放回。" + (gone ? "" : keptNote));
                 });
         }
         if (Inspect(r) == LinkHealth.Ok && backupExists)
@@ -233,17 +258,19 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
         string? from = r.RestoreFrom;
         bool fromExists = from is not null && Directory.Exists(from);
         bool fromIsBackup = from is not null && LinkPaths.SamePath(from, r.Backup);
+        bool fromOwned = fromExists && !fromIsBackup && Native.IsSameDirectory(from!, r.RestoreFromId);
 
         if (Inspect(r) == LinkHealth.Ok)
         {
             return new RecoveryPlan(
                 "還原在切換前就中斷了，連結仍然正常。"
-                    + (fromExists && !fromIsBackup ? $"將刪除複製到一半的暫存資料夾「{from}」，" : "")
+                    + (fromOwned ? $"將刪除複製到一半的暫存資料夾「{from}」，"
+                        : fromExists && !fromIsBackup ? $"暫存資料夾「{from}」無法確認是這次建立的，不會自動刪除；" : "")
                     + "紀錄改回「已搬移」。",
                 logLine =>
                 {
-                    if (fromExists && !fromIsBackup) SafeDelete.Tree(from!);
-                    journal.Update(r, x => { x.Status = OperationStatus.Completed; x.Phase = "Done"; x.RestoreFrom = null; x.LastError = null; });
+                    if (fromOwned && Native.IsSameDirectory(from!, r.RestoreFromId)) SafeDelete.Tree(from!);
+                    journal.Update(r, x => { x.Status = OperationStatus.Completed; x.Phase = "Done"; x.RestoreFrom = null; x.RestoreFromId = null; x.LastError = null; });
                     logLine("已恢復為已搬移狀態。");
                 });
         }
@@ -252,7 +279,7 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
             return new RecoveryPlan("還原其實已完成：原路徑已是一般資料夾。將把紀錄標為「已還原」。",
                 logLine =>
                 {
-                    journal.Update(r, x => { x.Status = OperationStatus.RolledBack; x.Phase = "Done"; x.BackupDeleted |= fromIsBackup; x.RestoreFrom = null; x.LastError = null; });
+                    journal.Update(r, x => { x.Status = OperationStatus.RolledBack; x.Phase = "Done"; x.BackupDeleted |= fromIsBackup; x.RestoreFrom = null; x.RestoreFromId = null; x.LastError = null; });
                     logLine("紀錄已更新為已還原。");
                 });
         }
@@ -262,7 +289,7 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
                 logLine =>
                 {
                     Directory.Move(from!, r.Source);
-                    journal.Update(r, x => { x.Status = OperationStatus.RolledBack; x.Phase = "Done"; x.BackupDeleted |= fromIsBackup; x.RestoreFrom = null; x.LastError = null; });
+                    journal.Update(r, x => { x.Status = OperationStatus.RolledBack; x.Phase = "Done"; x.BackupDeleted |= fromIsBackup; x.RestoreFrom = null; x.RestoreFromId = null; x.LastError = null; });
                     logLine("原目錄已放回。");
                 });
         }

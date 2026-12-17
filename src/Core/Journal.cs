@@ -23,8 +23,12 @@ internal sealed class OperationRecord
     public int FileCount { get; set; }
     public bool BackupDeleted { get; set; }
     public bool TargetDeleted { get; set; }
+    /// <summary>Identity of the folder this operation created at <see cref="Target"/>. Automatic cleanup only deletes a folder that still matches it.</summary>
+    public string? TargetId { get; set; }
     /// <summary>During a rollback: the folder being put back at the original path (the backup or a fresh copy).</summary>
     public string? RestoreFrom { get; set; }
+    /// <summary>Identity of the temporary folder a rollback created at <see cref="RestoreFrom"/>.</summary>
+    public string? RestoreFromId { get; set; }
     public string? LastError { get; set; }
     public string AppVersion { get; set; } = AppInfo.Version;
 }
