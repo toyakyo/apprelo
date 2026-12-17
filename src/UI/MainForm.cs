@@ -3,7 +3,7 @@ using AppRelo.Core;
 
 namespace AppRelo.UI;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private const long SpaceMargin = 256L * 1024 * 1024;
 
@@ -26,6 +26,7 @@ internal sealed class MainForm : Form
 
     // History tab
     private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
+    private readonly TabPage movePage = new("搬移");
     private readonly TabPage historyPage = new("紀錄與還原");
     private readonly ListView history = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     private readonly Button rollbackButton = new() { Text = "還原", AutoSize = true };
@@ -49,11 +50,13 @@ internal sealed class MainForm : Form
         Width = 980; Height = 680; MinimumSize = new Size(820, 560);
         StartPosition = FormStartPosition.CenterScreen;
 
-        var movePage = new TabPage("搬移");
+        appsPage.Controls.Add(BuildAppsPage());
         movePage.Controls.Add(BuildMovePage());
         historyPage.Controls.Add(BuildHistoryPage());
+        tabs.TabPages.Add(appsPage);
         tabs.TabPages.Add(movePage);
         tabs.TabPages.Add(historyPage);
+        tabs.SelectedIndexChanged += async (_, _) => { if (tabs.SelectedTab == appsPage && appsDirty) await LoadAppsAsync(); };
 
         var logGroup = new GroupBox { Text = "紀錄", Dock = DockStyle.Fill, Padding = new Padding(8) };
         logGroup.Controls.Add(log);
@@ -71,7 +74,7 @@ internal sealed class MainForm : Form
             e.Cancel = true;
             MessageBox.Show(this, "作業進行中。請先按「取消」或等它完成再關閉。", "AppRelo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
-        Shown += (_, _) => LoadJournal();
+        Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); };
     }
 
     // ------------------------------------------------------------------ layout
@@ -175,14 +178,18 @@ internal sealed class MainForm : Form
     private Button BrowseDestinationButton()
     {
         var button = new Button { Text = "瀏覽…", AutoSize = true };
-        button.Click += (_, _) =>
-        {
-            using var dialog = new FolderBrowserDialog { Description = "選擇要放到哪個資料夾底下（會在裡面建立和原目錄同名的資料夾）", UseDescriptionForTitle = true, ShowNewFolderButton = true };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            string name = Path.GetFileName(source.Text.Trim().Trim('"').TrimEnd('\\'));
-            destination.Text = name.Length > 0 ? Path.Combine(dialog.SelectedPath, name) : dialog.SelectedPath;
-        };
+        button.Click += (_, _) => PickDestination();
         return button;
+    }
+
+    /// <summary>Asks for the parent folder and fills in a destination named like the source. Returns false if cancelled.</summary>
+    private bool PickDestination()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "選擇要放到哪個資料夾底下（會在裡面建立和原目錄同名的資料夾）", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+        string name = Path.GetFileName(source.Text.Trim().Trim('"').TrimEnd('\\'));
+        destination.Text = name.Length > 0 ? Path.Combine(dialog.SelectedPath, name) : dialog.SelectedPath;
+        return true;
     }
 
     // ------------------------------------------------------------------ move
@@ -424,6 +431,7 @@ internal sealed class MainForm : Form
         }
         history.EndUpdate();
         UpdateHistoryButtons();
+        appsDirty = true; // a move or rollback changes which programs are already moved
     }
 
     private void UpdateHistoryButtons()
@@ -448,6 +456,7 @@ internal sealed class MainForm : Form
         cancelButton.Enabled = value && cancellable;
         source.ReadOnly = destination.ReadOnly = value;
         linkType.Enabled = verifyContent.Enabled = !value;
+        UpdateAppButtons();
         if (!value)
         {
             progressBar.Style = ProgressBarStyle.Continuous;

@@ -2,9 +2,16 @@
 
 AppRelo is a Windows desktop tool for relocating a selected application directory to another NTFS volume while keeping the original path available through a junction or directory symbolic link.
 
-> **Early release (0.2).** Registry editing, automatic installed-app discovery and installer integration are not implemented. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
+> **Early release (0.2).** Registry editing and installer integration are not implemented; the installed-programs list only reads the registry. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
 
 ## What 0.2 does
+
+**Installed programs** (`已安裝程式` tab, opens first)
+
+- Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter.
+- Double-click a program (or select it and press `搬移這個程式…`), choose the parent folder on the other drive, and the `搬移` tab is filled in. The move still starts only from `開始搬移`, with every check below.
+- Programs without a recorded install folder, with a missing folder, in protected locations or already moved by AppRelo are shown but cannot be picked. When the folder is guessed from the uninstaller's location, or other programs share or contain it, AppRelo says so before you continue.
+- Because AppRelo runs elevated, "current user" means the account that approved the elevation prompt.
 
 **Move**
 
@@ -46,9 +53,8 @@ If AppRelo itself cannot be used: close the application, remove the link at the 
 ## Planned milestones
 
 - **0.1 — guarded folder mover:** source/destination validation, copy verification, junction/symlink, retained source backup and operation log.
-- **0.2 — recovery and preservation:** operation history, link verification, rollback from backup or new location, backup cleanup, cancellation, interrupted-operation recovery, progress, timestamps/attributes/ACLs/alternate streams, internal links, long paths, locked-file detection, protected-path policy, optional SHA-256 verification. *Current release.*
+- **0.2 — recovery and preservation:** operation history, link verification, rollback from backup or new location, backup cleanup, cancellation, interrupted-operation recovery, progress, timestamps/attributes/ACLs/alternate streams, internal links, long paths, locked-file detection, protected-path policy, optional SHA-256 verification, installed-programs list to pick from. *Current release.*
 - **0.3 — registry workflow:** explicit reviewed registry value selection, type-aware path update, `.reg` backup, transactional journal and rollback; never broad text replacement.
-- **0.4 — discovery:** list installed applications and their install folders to pick from.
 - **1.0 — release readiness:** supported-app policy, signed installer, localization, accessibility, and Windows version matrix.
 
 ## Design references
