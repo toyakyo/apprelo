@@ -10,6 +10,7 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 
 - Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter.
 - Double-click a program (or select it and press `搬移這個程式…`), choose the parent folder on the other drive, and the `搬移` tab is filled in. The move still starts only from `開始搬移`, with every check below.
+- Install paths whose final folder looks like a product version are flagged before continuing. Updates may create a new sibling version folder on the original volume; AppRelo only links the folder moved. Moving a stable product parent may cover future versions, but confirm it contains no other programs or shared components.
 - Programs without a recorded install folder, with a missing folder, in protected locations or already moved by AppRelo are shown but cannot be picked. When the folder is guessed from the uninstaller's location, or other programs share or contain it, AppRelo says so before you continue.
 - Because AppRelo runs elevated, "current user" means the account that approved the elevation prompt.
 
