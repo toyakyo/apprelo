@@ -233,7 +233,9 @@ internal sealed partial class MainForm : Form
                 $"即將搬移：\r\n{from}\r\n→ {to}\r\n\r\n"
                 + $"{manifest.FileCount:N0} 個檔案，共 {AppInfo.FormatBytes(manifest.TotalBytes)}\r\n"
                 + $"連結方式：{linkType.Text}\r\n驗證：{(verifyContent.Checked ? "檔案清單、大小與 SHA-256 內容" : "檔案清單與大小")}\r\n\r\n"
-                + "AppRelo 會先完整複製並驗證，再把原目錄改名為備份，最後建立連結。複製或驗證失敗時會自動刪除副本，原目錄不受影響。\r\n\r\n請確認程式已關閉。要開始嗎？",
+                + "AppRelo 會先完整複製並驗證，再把原目錄改名為備份，最後建立連結。複製或驗證失敗時會自動刪除副本，原目錄不受影響。\r\n\r\n"
+                + (PathGuard.VersionedFolderWarning(from) is { } updateWarning ? $"⚠ 更新相容性提醒：{updateWarning}\r\n\r\n" : "")
+                + "請確認程式已關閉。要開始嗎？",
                 "確認搬移", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) { Log("已取消搬移。"); return; }
 
