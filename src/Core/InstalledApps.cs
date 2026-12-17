@@ -141,6 +141,8 @@ internal static class InstalledApps
 
         var notes = new List<string>();
         if (app.LocationGuessed) notes.Add("安裝資料夾是從解除安裝程式的位置推測的，請確認路徑正確");
+        if (PathGuard.VersionedFolderWarning(full, app.Version) is { } versionWarning)
+            notes.Add(versionWarning);
         int sharing = all.Count(o => !ReferenceEquals(o, app) && o.Location.Length > 0
             && (LinkPaths.SamePath(o.Location, full) || LinkPaths.IsUnder(o.Location, full)));
         if (sharing > 0) notes.Add($"這個資料夾裡還有另外 {sharing} 個程式，會一起搬移");
