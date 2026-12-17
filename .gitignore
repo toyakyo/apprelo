@@ -5,3 +5,4 @@ obj/
 *.suo
 *.apprelo-backup-*
 *.apprelo-restore-*
+/dist/
