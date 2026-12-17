@@ -1,37 +1,61 @@
 # AppRelo
 
-AppRelo is a Windows desktop project for relocating selected application directories to another NTFS volume while keeping the original path available through a junction or directory symbolic link.
+AppRelo is a Windows desktop tool for relocating a selected application directory to another NTFS volume while keeping the original path available through a junction or directory symbolic link.
 
-> **Early prototype.** The initial release contains a deliberately narrow folder migration flow. Registry editing, automatic installed-app discovery, recovery UI, ACL/alternate-stream preservation, and installer integrations are not implemented. Use the application's vendor-supported move or reinstall workflow whenever available. Never use this prototype on Windows, ProgramData, user profile, service, Store/MSIX, anti-cheat, or security product directories.
+> **Early release (0.2).** Registry editing and installer integration are not implemented; the installed-programs list only reads the registry. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
 
-## Current behavior
+## What 0.2 does
 
-1. Requires an elevated administrator process.
-2. Select one existing source directory and a new destination on an available NTFS volume.
-3. Copies the tree, compares relative file names and lengths, renames the original to a timestamped backup, then creates a junction (default) or directory symlink at the original path.
-4. Writes a JSON Lines operation record under `%LOCALAPPDATA%\AppRelo\operations.jsonl` and retains the original backup.
+**Installed programs** (`已安裝程式` tab, opens first)
 
-The prototype does not modify the registry. Blind path replacement across registry hives can break uninstallers, services, COM registrations, and shared components. A future registry feature should require a reviewed allowlist of exact key/value names, export affected keys before writing, validate data types, and offer rollback.
+- Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter.
+- Double-click a program (or select it and press `搬移這個程式…`), choose the parent folder on the other drive, and the `搬移` tab is filled in. The move still starts only from `開始搬移`, with every check below.
+- Install paths whose final folder looks like a product version are flagged before continuing. Updates may create a new sibling version folder on the original volume; AppRelo only links the folder moved. Moving a stable product parent may cover future versions, but confirm it contains no other programs or shared components.
+- Programs without a recorded install folder, with a missing folder, in protected locations or already moved by AppRelo are shown but cannot be picked. When the folder is guessed from the uninstaller's location, or other programs share or contain it, AppRelo says so before you continue.
+- Because AppRelo runs elevated, "current user" means the account that approved the elevation prompt.
+
+**Move**
+
+1. Runs elevated only, one instance at a time.
+2. Validates the source and destination: the destination must not exist yet, must be on a different local fixed NTFS volume (compared by volume identity; subst drives are refused), and neither path may lie in a protected area (including any `WindowsApps` or `WpSystem` folder) or pass through an existing link.
+3. Scans the source without following links. Junctions and symbolic links inside it are recreated as links; cloud placeholders (files or folders), app execution aliases, volume mount points and other unknown reparse points stop the move.
+4. Checks free space and lists programs that hold files in the folder open (Restart Manager). AppRelo never terminates processes; if Windows cannot perform the check, it says so and asks.
+5. Copies in the background with progress and cancellation. Files keep their content, attributes, alternate data streams, creation and last-write times; folders keep attributes and times; explicit permissions are copied, and the new top folder receives the source's full effective permissions. Long paths are supported.
+6. Rescans the source and verifies the copy against it, so files written during the copy are caught: same paths, kinds, file sizes and link targets, including empty folders. Optional SHA-256 comparison of every file.
+7. Renames the source to `<name>.apprelo-backup-<timestamp>`, creates the link at the original path and checks that it points at the copy.
+8. If copying or verification fails or is cancelled, the partial copy is deleted and the source is left untouched. If the link cannot be created, the source is renamed back.
+
+**History and recovery** (`紀錄與還原` tab)
+
+- Every move and rollback is journaled in `%ProgramData%\AppRelo\operations.json` before work starts, with its current phase. Records written by 0.1 to `%LOCALAPPDATA%\AppRelo\operations.jsonl` are imported once.
+- **Rollback** either renames the retained backup back (fast; changes made after the move are lost) or copies the current contents of the new location back and verifies them (keeps changes; works after the backup was deleted).
+- **Delete backup** once the application has been confirmed to work. Refused when the link is not healthy.
+- **Delete new-location copy** after a rollback.
+- **Resolve interrupted** operations after a crash or power loss: AppRelo works out whether the switch happened and either cleans up the partial copy, puts the original back, or marks the move as completed. When the state is ambiguous it changes nothing and shows what it found.
+- **Check link**, open either folder in Explorer.
+
+Deletions only ever remove links as links and never follow them. A log of each day's actions is written to `%ProgramData%\AppRelo\logs`.
 
 ## Build
 
-Requires Windows and the .NET 8 SDK with the Windows Desktop workload/reference packs.
+Requires Windows and the .NET 8 SDK.
 
 ```powershell
 dotnet build .\AppRelo.csproj -c Release
 dotnet run --project .\AppRelo.csproj
 ```
 
-## Recovery
+The version lives in `AppRelo.csproj` (`Version`, `AssemblyVersion`, `FileVersion`) and `app.manifest`; bump it with every functional change.
 
-The timestamped original directory is retained beside the source. To revert, close the app, remove the junction itself (do not recursively delete its target), rename the `.apprelo-backup-...` directory back to the original path, and remove the copied destination only after confirming the restored app works. This manual recovery path will be replaced by an audited rollback UI before a stable release.
+## Manual recovery
+
+If AppRelo itself cannot be used: close the application, remove the link at the original path (`rmdir "<path>"` removes only the link; never delete it recursively), rename the `.apprelo-backup-...` directory back to the original name, and delete the copy at the new location only after confirming the restored application works.
 
 ## Planned milestones
 
-- **0.1 — guarded folder mover:** source/destination validation, copy verification, junction/symlink, retained source backup and operation log. Current prototype.
-- **0.2 — recovery:** operation history, link target verification, safe rollback, cancellation and interrupted-copy cleanup.
-- **0.3 — preservation:** ACLs, timestamps, alternate data streams, reparse point handling, long paths, locked-file detection, and stronger integrity verification.
-- **0.4 — registry workflow:** explicit reviewed registry value selection, type-aware path update, `.reg` backup, transactional journal and rollback; never broad text replacement.
+- **0.1 — guarded folder mover:** source/destination validation, copy verification, junction/symlink, retained source backup and operation log.
+- **0.2 — recovery and preservation:** operation history, link verification, rollback from backup or new location, backup cleanup, cancellation, interrupted-operation recovery, progress, timestamps/attributes/ACLs/alternate streams, internal links, long paths, locked-file detection, protected-path policy, optional SHA-256 verification, installed-programs list to pick from. *Current release.*
+- **0.3 — registry workflow:** explicit reviewed registry value selection, type-aware path update, `.reg` backup, transactional journal and rollback; never broad text replacement.
 - **1.0 — release readiness:** supported-app policy, signed installer, localization, accessibility, and Windows version matrix.
 
 ## Design references
@@ -39,3 +63,4 @@ The timestamped original directory is retained beside the source. To revert, clo
 - [Microsoft: CreateSymbolicLink](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createsymboliclinka)
 - [Microsoft: Hard links and junctions](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links)
 - [Microsoft: Create symbolic links privilege](https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/create-symbolic-links)
+- [Microsoft: Restart Manager](https://learn.microsoft.com/en-us/windows/win32/rstmgr/restart-manager-portal)

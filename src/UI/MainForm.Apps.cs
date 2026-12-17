@@ -1,0 +1,234 @@
+using AppRelo.Core;
+
+namespace AppRelo.UI;
+
+/// <summary>The 已安裝程式 tab: pick a program by its icon, then choose where to move it.</summary>
+internal sealed partial class MainForm
+{
+    private const string DefaultIconKey = "?default";
+
+    private readonly TabPage appsPage = new("已安裝程式");
+    private readonly TextBox appSearch = new() { Width = 260, PlaceholderText = "搜尋名稱、發行者或路徑" };
+    private readonly ComboBox appView = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly CheckBox onlyMovable = new() { Text = "只顯示可搬移的", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    private readonly Button appsRefreshButton = new() { Text = "重新整理", AutoSize = true };
+    private readonly Button moveAppButton = new() { Text = "搬移這個程式…", AutoSize = true, Enabled = false };
+    private readonly ListView appsList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
+    private readonly Label appDetail = new() { AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
+    private readonly ImageList smallIcons = new() { ColorDepth = ColorDepth.Depth32Bit };
+    private readonly ImageList largeIcons = new() { ColorDepth = ColorDepth.Depth32Bit };
+
+    private List<InstalledApp> allApps = [];
+    private readonly Dictionary<InstalledApp, string> iconKeys = [];
+    private CancellationTokenSource? iconCts;
+    private bool appsLoading;
+    private bool appsDirty = true;
+
+    private Control BuildAppsPage()
+    {
+        smallIcons.ImageSize = new Size(LogicalToDeviceUnits(16), LogicalToDeviceUnits(16));
+        largeIcons.ImageSize = new Size(LogicalToDeviceUnits(32), LogicalToDeviceUnits(32));
+        smallIcons.Images.Add(DefaultIconKey, SystemIcons.Application.ToBitmap());
+        largeIcons.Images.Add(DefaultIconKey, SystemIcons.Application.ToBitmap());
+        appsList.SmallImageList = smallIcons;
+        appsList.LargeImageList = largeIcons;
+
+        appsList.Columns.Add("名稱", 260);
+        appsList.Columns.Add("狀態", 100);
+        appsList.Columns.Add("預估大小", 80, HorizontalAlignment.Right);
+        appsList.Columns.Add("發行者", 160);
+        appsList.Columns.Add("版本", 90);
+        appsList.Columns.Add("安裝位置", 300);
+        appsList.Columns.Add("來源", 110);
+
+        appView.Items.AddRange(["詳細清單", "大圖示"]);
+        appView.SelectedIndex = 0;
+        appView.SelectedIndexChanged += (_, _) => appsList.View = appView.SelectedIndex == 0 ? View.Details : View.LargeIcon;
+        appSearch.TextChanged += (_, _) => FillApps();
+        onlyMovable.CheckedChanged += (_, _) => FillApps();
+        appsRefreshButton.Click += async (_, _) => await LoadAppsAsync();
+        moveAppButton.Click += (_, _) => StartMoveSelectedApp();
+        appsList.ItemActivate += (_, _) => StartMoveSelectedApp();
+        appsList.SelectedIndexChanged += (_, _) => { ShowAppDetail(); UpdateAppButtons(); };
+
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+        toolbar.Controls.AddRange([appSearch, appView, onlyMovable, appsRefreshButton, moveAppButton]);
+
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 1, RowCount = 3 };
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.Controls.Add(toolbar, 0, 0);
+        grid.Controls.Add(appsList, 0, 1);
+        grid.Controls.Add(appDetail, 0, 2);
+        appDetail.Text = "點兩下程式，或選取後按「搬移這個程式…」，再選擇要放到哪個磁碟。";
+        return grid;
+    }
+
+    private InstalledApp? SelectedApp => appsList.SelectedItems.Count == 1 ? appsList.SelectedItems[0].Tag as InstalledApp : null;
+
+    private async Task LoadAppsAsync()
+    {
+        if (appsLoading) return;
+        appsLoading = true;
+        appsDirty = false;
+        UpdateAppButtons();
+        appDetail.Text = "正在讀取已安裝程式…";
+        try
+        {
+            var operations = journal.Operations;
+            allApps = await Task.Run(() => InstalledApps.Load(operations));
+            FillApps();
+            int movable = allApps.Count(a => a.Blocked is null);
+            appDetail.Text = $"共 {allApps.Count} 個程式，其中 {movable} 個可以搬移。點兩下程式，或選取後按「搬移這個程式…」。";
+            LoadIconsInBackground();
+        }
+        catch (Exception ex)
+        {
+            Log("讀取已安裝程式失敗：" + ex.Message);
+            appDetail.Text = "讀取已安裝程式失敗，仍可在「搬移」分頁手動選擇資料夾。";
+        }
+        finally
+        {
+            appsLoading = false;
+            UpdateAppButtons();
+        }
+    }
+
+    private void FillApps()
+    {
+        var keep = SelectedApp;
+        string query = appSearch.Text.Trim();
+        appsList.BeginUpdate();
+        appsList.Items.Clear();
+        foreach (var app in allApps)
+        {
+            if (onlyMovable.Checked && app.Blocked is not null) continue;
+            if (query.Length > 0
+                && !app.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                && !app.Publisher.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                && !app.Location.Contains(query, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var item = new ListViewItem([
+                app.Name,
+                app.StatusText,
+                app.EstimatedBytes > 0 ? AppInfo.FormatBytes(app.EstimatedBytes) : "",
+                app.Publisher,
+                app.Version,
+                app.Location,
+                app.Scope,
+            ])
+            {
+                Tag = app,
+                ImageKey = iconKeys.TryGetValue(app, out var key) ? key : DefaultIconKey,
+                ToolTipText = app.Blocked ?? app.Note ?? app.Location,
+            };
+            if (app.MovedBy is not null) item.ForeColor = Color.SteelBlue;
+            else if (app.Blocked is not null) item.ForeColor = SystemColors.GrayText;
+            appsList.Items.Add(item);
+            if (ReferenceEquals(app, keep)) item.Selected = true;
+        }
+        appsList.ShowItemToolTips = true;
+        appsList.EndUpdate();
+        ShowAppDetail();
+        UpdateAppButtons();
+    }
+
+    /// <summary>Extracts icons on a worker thread, once per icon file, and fills them in as they arrive.</summary>
+    private void LoadIconsInBackground()
+    {
+        iconCts?.Cancel();
+        iconCts = new CancellationTokenSource();
+        var token = iconCts.Token;
+        var apps = allApps.Where(a => !iconKeys.ContainsKey(a)).ToList();
+        _ = Task.Run(() =>
+        {
+            var batch = new List<(InstalledApp App, string Key, Bitmap? Large, Bitmap? Small)>();
+            var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var app in apps)
+            {
+                if (token.IsCancellationRequested) break;
+                var (file, index) = InstalledApps.IconSource(app);
+                if (file.Length == 0) continue;
+                string key = file + "," + index;
+                if (seen.TryGetValue(key, out bool ok))
+                {
+                    if (ok) batch.Add((app, key, null, null));
+                }
+                else
+                {
+                    var (large, small) = AppIcons.Extract(file, index);
+                    seen[key] = large is not null || small is not null;
+                    if (seen[key]) batch.Add((app, key, large, small));
+                }
+                if (batch.Count >= 24) { PostIcons(batch, token); batch = []; }
+            }
+            if (batch.Count > 0) PostIcons(batch, token);
+        }, token);
+    }
+
+    private void PostIcons(List<(InstalledApp App, string Key, Bitmap? Large, Bitmap? Small)> batch, CancellationToken token)
+    {
+        if (IsDisposed || token.IsCancellationRequested) { DisposeIcons(batch); return; }
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || token.IsCancellationRequested) { DisposeIcons(batch); return; }
+            foreach (var (app, key, large, small) in batch)
+            {
+                if (!smallIcons.Images.ContainsKey(key) && (large ?? small) is { } any)
+                {
+                    // The image lists keep these bitmaps for the life of the window.
+                    smallIcons.Images.Add(key, small ?? any);
+                    largeIcons.Images.Add(key, large ?? any);
+                }
+                else
+                {
+                    large?.Dispose();
+                    small?.Dispose();
+                }
+                if (smallIcons.Images.ContainsKey(key)) iconKeys[app] = key;
+            }
+            appsList.BeginUpdate();
+            foreach (ListViewItem item in appsList.Items)
+                if (item.Tag is InstalledApp a && iconKeys.TryGetValue(a, out var k) && item.ImageKey != k) item.ImageKey = k;
+            appsList.EndUpdate();
+        });
+    }
+
+    private static void DisposeIcons(List<(InstalledApp App, string Key, Bitmap? Large, Bitmap? Small)> batch)
+    {
+        foreach (var entry in batch) { entry.Large?.Dispose(); entry.Small?.Dispose(); }
+    }
+
+    private void ShowAppDetail()
+    {
+        if (SelectedApp is not { } app) return;
+        string where = app.Location.Length > 0 ? app.Location : "（沒有記錄安裝位置）";
+        appDetail.Text = $"{app.Name}：{where}\r\n"
+            + (app.Blocked ?? (app.Note is not null ? "可以搬移。注意：" + app.Note : "可以搬移。點兩下或按「搬移這個程式…」選擇目的地。"));
+    }
+
+    private void UpdateAppButtons()
+    {
+        moveAppButton.Enabled = !busy && journalReady && SelectedApp is { Blocked: null };
+        appsRefreshButton.Enabled = !busy && !appsLoading;
+    }
+
+    /// <summary>Fills in the 搬移 tab for the selected program and asks where to put it. The move itself still needs 開始搬移.</summary>
+    private void StartMoveSelectedApp()
+    {
+        if (busy || !journalReady || SelectedApp is not { } app) return;
+        if (app.Blocked is not null) { Warn("無法搬移", $"{app.Name}\r\n\r\n{app.Blocked}"); return; }
+        if (app.Note is not null && !ConfirmDanger($"{app.Name}\r\n{app.Location}\r\n\r\n{app.Note}\r\n\r\n要繼續選擇目的地嗎？")) return;
+
+        source.Text = app.Location;
+        destination.Clear();
+        tabs.SelectedTab = movePage;
+        Log($"已選擇「{app.Name}」：{app.Location}");
+        if (PickDestination())
+        {
+            Log("請確認新目錄並關閉程式，然後按「開始搬移」。");
+            migrateButton.Focus();
+        }
+    }
+}
