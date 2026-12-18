@@ -47,7 +47,7 @@ When you move a program from the **Installed programs** tab that sits directly i
 
 ## Language
 
-The interface is available in Traditional Chinese and English. Pick **Auto / 繁體中文 / English** with the language box at the top right; the choice is saved in `settings.json` and applies at the next start (Auto follows the Windows display language). Source strings are written in Chinese and wrapped in `Loc.T` / `Loc.F`; the English text lives in `src/Core/Strings.En.cs`. A unit test fails if a string has no English entry or a Chinese string is left outside `Loc`.
+The interface is available in Traditional Chinese, English and Japanese. Pick **Auto / 繁體中文 / English / 日本語** with the language box at the top right; the choice is saved in `settings.json` and applies at the next start (Auto follows the Windows display language: Chinese, Japanese, otherwise English). Source strings are written in Chinese and wrapped in `Loc.T` / `Loc.F`; the translations live in `src/Core/Strings.En.cs` and `src/Core/Strings.Ja.cs`. A unit test fails if a string has no English or Japanese entry or a Chinese string is left outside `Loc`.
 
 ## Build
 
@@ -72,12 +72,13 @@ The xUnit tests cover the protected-path policy, link/tree scanning, verificatio
 
 If AppRelo itself cannot be used: close the application, remove the link at the original path (`rmdir "<path>"` removes only the link; never delete it recursively), rename the `.apprelo-backup-...` directory back to the original name, and delete the copy at the new location only after confirming the restored application works.
 
-## Planned milestones
+## Roadmap
 
-- **0.1 — guarded folder mover:** source/destination validation, copy verification, junction/symlink, retained source backup and operation log.
-- **0.2 — recovery and preservation:** operation history, link verification, rollback from backup or new location, backup cleanup, cancellation, interrupted-operation recovery, progress, timestamps/attributes/ACLs/alternate streams, internal links, long paths, locked-file detection, protected-path policy, optional SHA-256 verification, installed-programs list to pick from. *Current release.*
-- **0.3 — registry workflow:** explicit reviewed registry value selection, type-aware path update, `.reg` backup, transactional journal and rollback; never broad text replacement.
-- **1.0 — release readiness:** supported-app policy, signed installer, localization, accessibility, and Windows version matrix.
+Shipped versions are listed in [CHANGELOG.md](CHANGELOG.md); the current release is in `AppRelo.csproj`.
+
+- **Done:** guarded folder mover with copy verification and junction/symlink; operation history, rollback, interrupted-operation recovery, cancellation and progress; ACL/time/attribute preservation, locked-file detection, protected-path policy and SHA-256 verification; installed-programs list; drive capacity strip; volume-based links; Traditional Chinese, English and Japanese interface; one-click `Program Files` folders and automatic destination mapping.
+- **Next — registry workflow (not started, no version assigned):** explicit reviewed registry value selection, type-aware path update, `.reg` backup, transactional journal and rollback; never broad text replacement. Until then AppRelo does not edit the registry, so programs that store absolute paths there or in their own settings may still point at the original path.
+- **1.0 — release readiness:** supported-app policy, signed installer, accessibility, and Windows version matrix.
 
 ## Design references
 

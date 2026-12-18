@@ -8,6 +8,8 @@ public class LocalizationTests
     private static readonly Regex Placeholder = new(@"\{(\d+)(?::[^}]*)?\}", RegexOptions.Compiled);
     private static readonly Regex Cjk = new("[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]", RegexOptions.Compiled);
 
+    private static IEnumerable<(string Name, Dictionary<string, string> Table)> Tables => [("English", Strings.En), ("Japanese", Strings.Ja)];
+
     private static string SourceRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -17,7 +19,7 @@ public class LocalizationTests
 
     private static IEnumerable<string> SourceFiles() =>
         Directory.EnumerateFiles(SourceRoot(), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith("Strings.En.cs") && !f.EndsWith("Loc.cs"));
+            .Where(f => !f.Contains("Strings.") && !f.EndsWith("Loc.cs"));
 
     private static string Unescape(string literal) =>
         Regex.Unescape(literal.Replace(@"\r\n", "\r\n")); // only escapes used in the sources: \r \n \" \\ \u...
@@ -36,22 +38,26 @@ public class LocalizationTests
     }
 
     [Fact]
-    public void Every_string_passed_to_Loc_has_an_English_translation()
+    public void Every_string_passed_to_Loc_has_an_English_and_a_Japanese_translation()
     {
         var keys = UsedKeys().ToList();
         Assert.True(keys.Count > 200, "the scan found suspiciously few Loc.T/Loc.F strings");
-        var missing = keys.Where(k => !Strings.En.ContainsKey(k.Text)).Select(k => $"{Path.GetFileName(k.File)}: {k.Text}").Distinct().ToList();
-        Assert.True(missing.Count == 0, "No English text for:\n" + string.Join("\n", missing));
+        foreach (var (name, table) in Tables)
+        {
+            var missing = keys.Where(k => !table.ContainsKey(k.Text)).Select(k => $"{Path.GetFileName(k.File)}: {k.Text}").Distinct().ToList();
+            Assert.True(missing.Count == 0, $"No {name} text for:\n" + string.Join("\n", missing));
+        }
     }
 
     [Fact]
-    public void Every_English_entry_is_used_and_keeps_the_same_placeholders()
+    public void Every_translation_is_used_and_keeps_the_same_placeholders()
     {
         var used = UsedKeys().Select(k => k.Text).ToHashSet();
-        foreach (var (zh, en) in Strings.En)
+        foreach (var (name, table) in Tables)
+        foreach (var (zh, en) in table)
         {
             Assert.Contains(zh, used);
-            Assert.False(Cjk.IsMatch(en), $"English text still contains Chinese: {en}");
+            if (name == "English") Assert.False(Cjk.IsMatch(en), $"English text still contains Chinese: {en}");
             var expected = Placeholder.Matches(zh).Select(m => m.Groups[1].Value).ToHashSet();
             var actual = Placeholder.Matches(en).Select(m => m.Groups[1].Value).ToHashSet();
             Assert.True(expected.SetEquals(actual), $"Placeholders differ:\n  {zh}\n  {en}");
@@ -85,9 +91,9 @@ public class LocalizationTests
     {
         try
         {
-            Loc.Use(false);
+            Loc.Use(Language.TraditionalChinese);
             Assert.Equal("已搬移", Journal.StatusName(OperationStatus.Completed));
-            Loc.Use(true);
+            Loc.Use(Language.English);
             Assert.Equal("Moved", Journal.StatusName(OperationStatus.Completed));
             Assert.Equal("Cannot roll back: ", Loc.T("無法還原："));
             Assert.Equal("Roll back", Loc.T("還原"));
@@ -97,11 +103,35 @@ public class LocalizationTests
     }
 
     [Fact]
+    public void Japanese_text_is_used_when_Japanese_is_selected()
+    {
+        try
+        {
+            Loc.Use(Language.Japanese);
+            Assert.Equal("移動済み", Journal.StatusName(OperationStatus.Completed));
+            Assert.Equal("検証に成功：ファイル 1,234 個、フォルダー 5 個、リンク 6 個。", Loc.F("驗證通過：{0:N0} 個檔案、{1:N0} 個資料夾、{2:N0} 個連結。", 1234, 5, 6));
+            Assert.Equal("ドライブのルートは使用できません。", PathGuard.ProtectedReason(Path.GetPathRoot(Environment.SystemDirectory)!));
+        }
+        finally { Loc.Use(null); }
+    }
+
+    [Fact]
+    public void Japanese_text_keeps_line_breaks_where_the_source_has_them()
+    {
+        foreach (var (zh, ja) in Strings.Ja)
+        {
+            Assert.Equal(zh.StartsWith("\r\n"), ja.StartsWith("\r\n"));
+            Assert.Equal(zh.EndsWith("\r\n"), ja.EndsWith("\r\n"));
+            Assert.Equal(zh.Split("\r\n").Length, ja.Split("\r\n").Length);
+        }
+    }
+
+    [Fact]
     public void Text_without_a_translation_falls_back_to_the_source_text()
     {
         try
         {
-            Loc.Use(true);
+            Loc.Use(Language.English);
             Assert.Equal("沒有翻譯的文字", Loc.T("沒有翻譯的文字"));
         }
         finally { Loc.Use(null); }
@@ -112,7 +142,7 @@ public class LocalizationTests
     {
         try
         {
-            Loc.Use(true);
+            Loc.Use(Language.English);
             string drive = Path.GetPathRoot(Environment.SystemDirectory)!;
             Assert.Equal("The drive root cannot be used.", PathGuard.ProtectedReason(drive));
             Assert.Equal("The link is healthy: the original path points to the new folder, and the new folder exists.", RecoveryService.Describe(LinkHealth.Ok));
@@ -123,22 +153,24 @@ public class LocalizationTests
     }
 
     [Theory]
-    [InlineData("en", "zh-TW", true)]
-    [InlineData("zh-TW", "en-US", false)]
-    [InlineData("auto", "zh-TW", false)]
-    [InlineData("auto", "zh-Hant-HK", false)]
-    [InlineData("auto", "en-US", true)]
-    [InlineData("auto", "ja-JP", true)]
-    [InlineData(null, "zh-TW", false)]
-    [InlineData("garbage", "en-GB", true)]
-    public void The_language_setting_is_resolved_against_the_system_language(string? setting, string systemCulture, bool english)
-        => Assert.Equal(english, Loc.ResolveEnglish(setting, systemCulture));
+    [InlineData("en", "zh-TW", Language.English)]
+    [InlineData("ja", "en-US", Language.Japanese)]
+    [InlineData("zh-TW", "en-US", Language.TraditionalChinese)]
+    [InlineData("auto", "zh-TW", Language.TraditionalChinese)]
+    [InlineData("auto", "zh-Hant-HK", Language.TraditionalChinese)]
+    [InlineData("auto", "ja-JP", Language.Japanese)]
+    [InlineData("auto", "en-US", Language.English)]
+    [InlineData("auto", "fr-FR", Language.English)]
+    [InlineData(null, "zh-TW", Language.TraditionalChinese)]
+    [InlineData("garbage", "en-GB", Language.English)]
+    public void The_language_setting_is_resolved_against_the_system_language(string? setting, string systemCulture, Language expected)
+        => Assert.Equal(expected, Loc.Resolve(setting, systemCulture));
 
     [Fact]
     public void The_language_box_lists_the_three_choices_in_the_order_of_their_codes()
     {
-        Assert.Equal(3, Loc.LanguageNames.Length);
-        Assert.Equal(new[] { "auto", "zh-TW", "en" }, Loc.LanguageCodes);
+        Assert.Equal(4, Loc.LanguageNames.Length);
+        Assert.Equal(new[] { "auto", "zh-TW", "en", "ja" }, Loc.LanguageCodes);
         Assert.Equal("auto", new UserSettings().Language);
     }
 }

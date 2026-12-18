@@ -568,11 +568,8 @@ internal sealed partial class MainForm : Form
     private void CreateProgramFolders(DriveSnapshot drive)
     {
         string root = ProgramFolders.RootOf(drive.Name);
-        string list = string.Join("\r\n", ProgramFolders.Names.Select(n => "• " + Path.Combine(root, n)));
-        var answer = MessageBox.Show(this,
-            Loc.F("要在 {0} 建立下面兩個資料夾嗎？\r\n\r\n{1}\r\n\r\n好處：\r\n• 搬移時，AppRelo 會依程式原本所在的資料夾（Program Files 或 Program Files (x86)）自動對應到這裡的同名資料夾，不必每次手動選目的地。\r\n• 程式集中放在固定位置，之後好找、好管理，也能一次把 C 槽的空間釋放出來。\r\n• 只會建立空資料夾，不會更動任何現有資料；已經存在的會直接略過。\r\n\r\n要繼續嗎？", drive.Name, list),
-            Loc.T("建立 Program Files 資料夾"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
-        if (answer != DialogResult.Yes) return;
+        using (var dialog = new ProgramFoldersDialog(drive.Name, ProgramFolders.Names.Select(n => Path.Combine(root, n))))
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
         ProgramFoldersResult result;
         try { result = ProgramFolders.Create(drive.Name); }

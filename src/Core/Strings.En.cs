@@ -1,7 +1,7 @@
 namespace AppRelo.Core;
 
-/// <summary>English text for every Loc.T/Loc.F string, keyed by the Chinese source text. Generated once; edit by hand now.</summary>
-internal static class Strings
+/// <summary>English text for every Loc.T/Loc.F string, keyed by the Chinese source text.</summary>
+internal static partial class Strings
 {
     public static readonly Dictionary<string, string> En = new()
     {
@@ -119,6 +119,7 @@ internal static class Strings
         ["原路徑的連結指向其他位置。"] = "The link at the original path points somewhere else.",
         ["原路徑：{0}（{1}）\r\n"] = "Original path: {0} ({1})\r\n",
         ["取消"] = "Cancel",
+        ["只會建立空資料夾，不會更動任何現有資料；已經存在的會直接略過。"] = "Only empty folders are created; no existing data is changed, and folders that already exist are skipped.",
         ["只會換掉連結本身，不會複製或刪除任何資料。請先關閉使用它的程式。"] = "Only the link itself is replaced; no data is copied or deleted. Close any program that uses it first.",
         ["只有「已搬移」的紀錄可以還原。"] = "Only “Moved” records can be rolled back.",
         ["只有「已還原」的紀錄可以刪除新目錄的副本。"] = "Only “Rolled back” records can have their new-folder copy deleted.",
@@ -137,6 +138,7 @@ internal static class Strings
         ["失敗"] = "Failed",
         ["失敗："] = "Failed: ",
         ["失敗：{0}。正在清除未完成的副本…"] = "Failed: {0}. Removing the incomplete copy…",
+        ["好處："] = "Benefits: ",
         ["存在"] = "exists",
         ["安裝位置"] = "Install location",
         ["安裝資料夾不存在（程式可能已移除）。"] = "The install folder does not exist (the program may have been removed).",
@@ -184,6 +186,7 @@ internal static class Strings
         ["搬移失敗"] = "Move failed",
         ["搬移完成"] = "Move complete",
         ["搬移完成。\r\n\r\n原路徑：{0}\r\n已連到：{1}\r\n備份：{2}\r\n\r\n"] = "The move is complete.\r\n\r\nOriginal path: {0}\r\nLinked to: {1}\r\nBackup: {2}\r\n\r\n",
+        ["搬移時，AppRelo 會依程式原本所在的資料夾（Program Files 或 Program Files (x86)）自動對應到同名資料夾，不必每次手動選目的地。"] = "When you move a program, AppRelo maps it by itself onto the folder of the same name, based on where it was installed (Program Files or Program Files (x86)), so you do not have to pick a destination every time.",
         ["搬移這個程式…"] = "Move this program…",
         ["新目錄"] = "New folder",
         ["新目錄「{0}」已經存在（可能在確認期間被建立），為了不動到既有資料，已停止。"] = "The new folder “{0}” already exists (it may have been created while you were confirming). Stopped so that existing data is not touched.",
@@ -257,6 +260,7 @@ internal static class Strings
         ["確定要永久刪除新目錄的副本嗎？\r\n\r\n{0}\r\n\r\n原目錄已還原在「{1}」。"] = "Permanently delete the new-folder copy?\r\n\r\n{0}\r\n\r\nThe original folder has been rolled back at “{1}”.",
         ["確認搬移"] = "Confirm move",
         ["磁碟尚未就緒。"] = "The drive is not ready.",
+        ["程式集中放在固定位置，之後好找、好管理，也能一次把 C 槽的空間釋放出來。"] = "Programs are kept in one predictable place, which makes them easier to find and manage and frees up space on drive C.",
         ["空間不足"] = "Not enough space",
         ["紀錄"] = "Log",
         ["紀錄已更新為已搬移。"] = "The record was updated to Moved.",
@@ -264,6 +268,7 @@ internal static class Strings
         ["紀錄改回「已搬移」。"] = "the record goes back to “Moved”.",
         ["紀錄檔無法讀取（{0}），已另存為「{1}」，改用新的紀錄檔。"] = "The journal file could not be read ({0}); it was saved as “{1}” and a new journal is used.",
         ["紀錄與還原"] = "History & rollback",
+        ["繼續"] = "Continue",
         ["缺少：{0}"] = "Missing: {0}",
         ["舊備份仍保留在「{0}」，確認沒問題後可在紀錄中刪除。"] = "The old backup is still kept in “{0}”; you can delete it from the history once everything works.",
         ["若繼續，這些項目在新位置的存取權限會和原本不同，程式可能無法正常讀寫。\r\n\r\n"] = "If you continue, these items will have different access rights in the new location and the program may not be able to read or write them properly.\r\n\r\n",
@@ -272,7 +277,7 @@ internal static class Strings
         ["複製中"] = "Copying",
         ["複製回來的資料有 {0} 處不一致（程式可能還在寫入新目錄）。"] = "The data copied back differs in {0} place(s) (the program may still be writing to the new folder).",
         ["複製回原位置"] = "Copying back to the original location",
-        ["要在 {0} 建立下面兩個資料夾嗎？\r\n\r\n{1}\r\n\r\n好處：\r\n• 搬移時，AppRelo 會依程式原本所在的資料夾（Program Files 或 Program Files (x86)）自動對應到這裡的同名資料夾，不必每次手動選目的地。\r\n• 程式集中放在固定位置，之後好找、好管理，也能一次把 C 槽的空間釋放出來。\r\n• 只會建立空資料夾，不會更動任何現有資料；已經存在的會直接略過。\r\n\r\n要繼續嗎？"] = "Create the following two folders on {0}?\r\n\r\n{1}\r\n\r\nBenefits:\r\n• When you move a program, AppRelo maps it by itself onto the folder of the same name here, based on where it was installed (Program Files or Program Files (x86)), so you do not have to pick a destination every time.\r\n• Programs are kept in one predictable place, which makes them easier to find and manage and frees up space on drive C.\r\n• Only empty folders are created; no existing data is changed, and folders that already exist are skipped.\r\n\r\nContinue?",
+        ["要在 {0} 建立下面兩個資料夾嗎？"] = "Create the following two folders on {0}?",
         ["要怎麼還原「{0}」？\r\n\r\n"] = "How do you want to roll back “{0}”?\r\n\r\n",
         ["要把「{0}」的連結改成以磁碟區指向新目錄嗎？\r\n\r\n"] = "Change the link at “{0}” to point at the new folder by volume?\r\n\r\n",
         ["要繼續{0}嗎？選「否」會取消，原目錄不受影響。"] = "Continue with {0}? Choose “No” to cancel; the original folder is not affected.",
