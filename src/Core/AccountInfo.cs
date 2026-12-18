@@ -9,7 +9,6 @@ namespace AppRelo.Core;
 /// </summary>
 internal static class AccountInfo
 {
-    [DllImport("kernel32.dll")] private static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int infoClass, out IntPtr buffer, out int bytes);
     [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr memory);
@@ -22,13 +21,12 @@ internal static class AccountInfo
         catch (Exception) { return ""; }
     }
 
-    /// <summary>The account signed in at the physical console, as DOMAIN\user; empty when it cannot be determined.</summary>
-    public static string ConsoleUser()
+    /// <summary>The account signed in to the desktop session AppRelo's window is in (also correct in a remote-desktop session), as DOMAIN\user; empty when it cannot be determined.</summary>
+    public static string DesktopUser()
     {
         try
         {
-            uint session = WTSGetActiveConsoleSessionId();
-            if (session == 0xFFFFFFFF) return "";
+            uint session = (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId;
             string user = Query(session, WtsUserName), domain = Query(session, WtsDomainName);
             return user.Length == 0 ? "" : domain.Length > 0 ? domain + "\\" + user : user;
         }

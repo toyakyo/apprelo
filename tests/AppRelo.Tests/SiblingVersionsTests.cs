@@ -63,4 +63,21 @@ public sealed class SiblingVersionsTests : IDisposable
     [Fact]
     public void A_missing_parent_gives_an_empty_list()
         => Assert.Empty(SiblingVersions.Find(Path.Combine(sandbox.Root, "nope", "Tool 1.0.0")));
+
+    [Fact]
+    public void A_missing_parent_is_reported_as_not_completely_checked()
+    {
+        var scan = SiblingVersions.Scan(Path.Combine(sandbox.Root, "nope", "Tool 1.0.0"));
+        Assert.Empty(scan.Folders);
+        Assert.False(scan.Complete);
+    }
+
+    [Fact]
+    public void A_readable_parent_with_nothing_found_is_a_complete_check()
+    {
+        string moved = sandbox.Dir(@"Vendor\Tool 1.0.0");
+        var scan = SiblingVersions.Scan(moved);
+        Assert.Empty(scan.Folders);
+        Assert.True(scan.Complete);
+    }
 }

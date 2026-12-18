@@ -83,7 +83,7 @@ internal sealed class RegistryReviewDialog : Form
         top.Controls.Add(Paragraph(Loc.T("套用前請先關閉這個程式。AppRelo 會先把原本的內容存成 .reg 備份，之後可在「紀錄與還原」按「還原登錄檔」復原。"), width, bold: false));
         if (scan.BinaryValues > 0)
             top.Controls.Add(Paragraph(Loc.F("另外有 {0} 個二進位值也含有原路徑，AppRelo 不會修改這類值。", scan.BinaryValues), width, bold: false, gray: true));
-        string account = AccountInfo.Process(), desktop = AccountInfo.ConsoleUser();
+        string account = AccountInfo.Process(), desktop = AccountInfo.DesktopUser();
         if (account.Length > 0)
             top.Controls.Add(Paragraph(Loc.F("「HKCU」的設定來自目前執行 AppRelo 的帳戶：{0}", account), width, bold: false, gray: true));
         if (AccountInfo.Differ(account, desktop))

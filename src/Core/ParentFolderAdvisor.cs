@@ -44,18 +44,34 @@ internal static class ParentFolderAdvisor
             }
         }
         catch (Exception) { return null; }
+        try
+        {
+            // Loose files in the parent move along too (shared settings, license files, ...).
+            foreach (string file in Directory.EnumerateFiles(parent)) unlisted.Add(Path.GetFileName(file));
+        }
+        catch (Exception) { return null; }
 
         return new ParentSuggestion(parent, inside.Select(o => o.Name).Distinct().Take(MaxListed).ToList(), unlisted.Take(MaxListed).ToList());
     }
 
-    /// <summary>Same non-empty publisher, ignoring case and spacing differences such as "JetBrains s.r.o." vs "JetBrains".</summary>
-    private static bool SamePublisher(InstalledApp a, InstalledApp b)
+    /// <summary>Same non-empty publisher, ignoring case, spacing and company suffixes such as "JetBrains s.r.o." vs "JetBrains". Whole names only, no substring match.</summary>
+    internal static bool SamePublisher(InstalledApp a, InstalledApp b)
     {
         string x = Key(a.Publisher), y = Key(b.Publisher);
-        return x.Length > 0 && y.Length > 0 && (x.Contains(y) || y.Contains(x));
+        return x.Length > 0 && x == y;
     }
 
-    private static string Key(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+    private static readonly HashSet<string> CompanySuffixes = new(StringComparer.Ordinal)
+    {
+        "inc", "incorporated", "ltd", "limited", "llc", "corp", "corporation", "co", "company", "gmbh", "sro", "sa", "ag", "bv", "kk", "plc", "pty", "srl", "oy", "ab",
+    };
+
+    private static string Key(string s)
+    {
+        var words = System.Text.RegularExpressions.Regex.Split(s.Replace(".", "").ToLowerInvariant(), @"[^\p{L}\p{N}]+")
+            .Where(w => w.Length > 0 && !CompanySuffixes.Contains(w));
+        return string.Concat(words);
+    }
 
     private static bool IsStandardProgramFolder(string path)
     {

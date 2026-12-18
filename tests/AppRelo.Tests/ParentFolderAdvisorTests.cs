@@ -83,4 +83,28 @@ public sealed class ParentFolderAdvisorTests : IDisposable
         var app = App("Tool", "Vendor", @"v1.0.0\v2.0.0");
         Assert.Null(ParentFolderAdvisor.Suggest(app, [app]));
     }
+
+    [Fact]
+    public void Loose_files_in_the_parent_are_reported_too()
+    {
+        var app = App("Tool 2.0.1", "Vendor", @"Vendor\Tool 2.0.1");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(app.Location)!, "shared.ini"), "x");
+
+        var s = ParentFolderAdvisor.Suggest(app, [app]);
+
+        Assert.Equal(["shared.ini"], s!.UnlistedFolders);
+    }
+
+    [Theory]
+    [InlineData("JetBrains s.r.o.", "JetBrains", true)]
+    [InlineData("Adobe Inc.", "ADOBE", true)]
+    [InlineData("Micro", "Microsoft Corporation", false)]
+    [InlineData("Adobe", "Adobe Systems", false)]
+    [InlineData("", "", false)]
+    public void Publishers_match_by_whole_name_only(string a, string b, bool same)
+    {
+        var x = new InstalledApp { Name = "A", Publisher = a };
+        var y = new InstalledApp { Name = "B", Publisher = b };
+        Assert.Equal(same, ParentFolderAdvisor.SamePublisher(x, y));
+    }
 }

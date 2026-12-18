@@ -21,10 +21,12 @@ internal sealed partial class MainForm
     private void ShowSiblingFolders()
     {
         if (Selected is not { Status: OperationStatus.Completed } r) return;
-        var siblings = SiblingVersions.Find(r.Source);
+        var scan = SiblingVersions.Scan(r.Source);
+        var siblings = scan.Folders;
         if (siblings.Count == 0)
         {
-            MessageBox.Show(this, Loc.T("原磁碟上沒有發現同一個產品的其他版本資料夾。"), Loc.T("檢查新版本資料夾"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, scan.Complete ? Loc.T("原磁碟上沒有發現同一個產品的其他版本資料夾。") : Loc.T("無法完整檢查原磁碟（可能是權限不足，或磁碟無法讀取），所以不能確定沒有其他版本資料夾。"),
+                Loc.T("檢查新版本資料夾"), MessageBoxButtons.OK, scan.Complete ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             return;
         }
         using var dialog = new SiblingFoldersDialog(r, siblings);
@@ -37,9 +39,12 @@ internal sealed partial class MainForm
     {
         var records = journal.Operations.Where(o => o.Status == OperationStatus.Completed).ToList();
         if (records.Count == 0) return;
-        var found = await Task.Run(() => records.Select(r => (r, count: SiblingVersions.Find(r.Source).Count)).Where(x => x.count > 0).ToList());
-        foreach (var (r, count) in found)
-            Log(Loc.F("「{0}」搬移後，原磁碟上還有 {1} 個同產品的其他版本資料夾。可在「紀錄與還原」選取它，按「檢查新版本資料夾」。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source), count));
+        var found = await Task.Run(() => records.Select(r => { var s = SiblingVersions.Scan(r.Source); return (r, count: s.Folders.Count, s.Complete); }).Where(x => x.count > 0 || !x.Complete).ToList());
+        foreach (var (r, count, complete) in found)
+            if (count == 0)
+                Log(Loc.F("「{0}」搬移後，無法完整檢查原磁碟上是否有其他版本資料夾。可在「紀錄與還原」選取它，按「檢查新版本資料夾」重試。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source)));
+            else
+                Log(Loc.F("「{0}」搬移後，原磁碟上還有 {1} 個同產品的其他版本資料夾。可在「紀錄與還原」選取它，按「檢查新版本資料夾」。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source), count));
     }
 
     private void InitRegistryClicks()
