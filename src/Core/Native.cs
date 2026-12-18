@@ -59,7 +59,7 @@ internal static class Native
         GC.KeepAlive(routine);
         if (ok) return;
         if (error == ERROR_REQUEST_ABORTED || token.IsCancellationRequested) throw new OperationCanceledException(token);
-        throw new IOException($"無法複製「{source}」：{new Win32Exception(error).Message}", new Win32Exception(error));
+        throw new IOException(Loc.F("無法複製「{0}」：{1}", source, new Win32Exception(error).Message), new Win32Exception(error));
     }
 
     // ---------------------------------------------------------------- reparse tag
@@ -90,7 +90,7 @@ internal static class Native
     public static uint GetReparseTag(string path)
     {
         IntPtr handle = FindFirstFile(LongPath(path.TrimEnd('\\')), out var data);
-        if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), $"無法讀取「{path}」的屬性");
+        if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), Loc.F("無法讀取「{0}」的屬性", path));
         FindClose(handle);
         return (data.dwFileAttributes & FileAttributes.ReparsePoint) != 0 ? data.dwReserved0 : 0;
     }
@@ -110,17 +110,15 @@ internal static class Native
     /// Creates a directory junction at <paramref name="link"/> pointing to the absolute path <paramref name="target"/>.
     /// Built directly with FSCTL_SET_REPARSE_POINT so paths with spaces or quotes never pass through cmd.exe.
     /// </summary>
-    public static void CreateJunction(string link, string target)
+    public static void CreateJunction(string link, string target, string? displayTarget = null)
     {
-        target = Path.GetFullPath(target);
-        if (target.Length > 3) target = target.TrimEnd('\\');
-        string substitute = @"\??\" + target;
-        string print = target;
+        string substitute = ToSubstituteName(target);
+        string print = displayTarget is null ? substitute[4..] : Path.GetFullPath(displayTarget).TrimEnd('\\');
         byte[] substituteBytes = Encoding.Unicode.GetBytes(substitute);
         byte[] printBytes = Encoding.Unicode.GetBytes(print);
         int pathBufferLength = substituteBytes.Length + 2 + printBytes.Length + 2;
         int dataLength = 8 + pathBufferLength;
-        if (dataLength > ushort.MaxValue) throw new PathTooLongException("連結目標路徑過長。");
+        if (dataLength > ushort.MaxValue) throw new PathTooLongException(Loc.T("連結目標路徑過長。"));
 
         var buffer = new byte[8 + dataLength];
         using (var writer = new BinaryWriter(new MemoryStream(buffer)))
@@ -143,15 +141,68 @@ internal static class Native
         {
             using var handle = CreateFile(LongPath(link), GENERIC_WRITE, 0, IntPtr.Zero, OPEN_EXISTING,
                 FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
-            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), $"無法開啟「{link}」");
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), Loc.F("無法開啟「{0}」", link));
             if (!DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer, buffer.Length, IntPtr.Zero, 0, out _, IntPtr.Zero))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"無法在「{link}」建立 Junction");
+                throw new Win32Exception(Marshal.GetLastWin32Error(), Loc.F("無法在「{0}」建立 Junction", link));
         }
         catch
         {
             try { Directory.Delete(link, false); } catch { /* leave it; caller reports the original error */ }
             throw;
         }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex VolumeRoot =
+        new(@"^\\\?\?\\Volume\{[^}]+\}\\?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Turns a drive path (<c>D:\Apps\X</c>), a Win32 volume path (<c>\\?\Volume{guid}\Apps\X</c>) or an NT path into the
+    /// <c>\??\...</c> form stored in a junction. Volume paths survive drive-letter changes.
+    /// </summary>
+    internal static string ToSubstituteName(string target)
+    {
+        string t;
+        if (target.StartsWith(@"\??\", StringComparison.Ordinal)) t = target;
+        else if (target.StartsWith(@"\\?\", StringComparison.Ordinal)) t = @"\??\" + target[4..];
+        else if (target.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase)) t = @"\??\" + target;
+        else t = @"\??\" + Path.GetFullPath(target);
+        return VolumeRoot.IsMatch(t) || t.Length <= 7 ? t : t.TrimEnd('\\');
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumePathNamesForVolumeNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumePathNamesForVolumeName(string volumeName, char[] pathNames, int bufferLength, out int returnLength);
+
+    /// <summary>
+    /// Returns <paramref name="path"/> as <c>\\?\Volume{guid}\relative\path</c>, which keeps working when the volume's
+    /// drive letter changes, or null when Windows cannot name the volume (subst drive, network share).
+    /// </summary>
+    public static string? GetVolumeTargetPath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (full.Length > 3) full = full.TrimEnd('\\');
+        string probe = full;
+        while (!Directory.Exists(probe) && Path.GetDirectoryName(probe) is { } parent) probe = parent;
+        var mount = new StringBuilder(1024);
+        if (!GetVolumePathName(probe, mount, mount.Capacity)) return null;
+        string mountPath = mount.ToString().TrimEnd('\\');
+        var name = new StringBuilder(64);
+        if (!GetVolumeNameForVolumeMountPoint(mount.ToString(), name, name.Capacity)) return null;
+        if (!full.StartsWith(mountPath, StringComparison.OrdinalIgnoreCase)) return null;
+        return name + full[mountPath.Length..].TrimStart('\\');
+    }
+
+    /// <summary>Maps a volume path (<c>\\?\Volume{guid}\rel</c> or <c>Volume{guid}\rel</c>) to a drive path (<c>D:\rel</c>) if the volume has one now.</summary>
+    public static string? ToDrivePath(string volumePath)
+    {
+        string v = volumePath.StartsWith(@"\\?\", StringComparison.Ordinal) ? volumePath : @"\\?\" + volumePath;
+        int end = v.IndexOf('\\', @"\\?\Volume{".Length);
+        string volume = end < 0 ? v + @"\" : v[..(end + 1)];
+        string rel = end < 0 ? "" : v[(end + 1)..];
+        var buffer = new char[1024];
+        if (!GetVolumePathNamesForVolumeName(volume, buffer, buffer.Length, out _)) return null;
+        string first = new string(buffer).Split('\0', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return first.Length == 0 ? null : Path.Combine(first, rel);
     }
 
     // ---------------------------------------------------------------- exclusive creation and folder identity
@@ -195,8 +246,8 @@ internal static class Native
         if (CreateDirectoryW(LongPath(path), IntPtr.Zero)) return;
         int error = Marshal.GetLastWin32Error();
         if (error == ERROR_ALREADY_EXISTS)
-            throw new IOException($"「{path}」已經存在（可能是別的程式剛建立的），為了不動到既有資料，已停止。");
-        throw new Win32Exception(error, $"無法建立「{path}」");
+            throw new IOException(Loc.F("「{0}」已經存在（可能是別的程式剛建立的），為了不動到既有資料，已停止。", path));
+        throw new Win32Exception(error, Loc.F("無法建立「{0}」", path));
     }
 
     /// <summary>
@@ -296,7 +347,23 @@ internal static class Native
     /// Lists running processes and services that hold any of the given files open.
     /// Returns null when Restart Manager could not perform the check.
     /// </summary>
-    public static IReadOnlyList<(int Pid, string Name)>? FindLockingProcesses(IReadOnlyList<string> files)
+    public static IReadOnlyList<(int Pid, string Name)>? FindLockingProcesses(IReadOnlyList<string> files, CancellationToken token = default)
+    {
+        // Restart Manager gets slow and fragile with very large resource lists, so ask in sessions of a few thousand
+        // files and merge the answers. Any session that cannot run makes the whole answer "unknown".
+        const int perSession = 5000;
+        var merged = new Dictionary<int, string>();
+        for (int i = 0; i < files.Count; i += perSession)
+        {
+            token.ThrowIfCancellationRequested();
+            var part = FindLockingProcessesInOneSession(files.Skip(i).Take(perSession).ToList());
+            if (part is null) return null;
+            foreach (var (pid, name) in part) merged.TryAdd(pid, name);
+        }
+        return merged.Select(p => (p.Key, p.Value)).ToList();
+    }
+
+    private static IReadOnlyList<(int Pid, string Name)>? FindLockingProcessesInOneSession(IReadOnlyList<string> files)
     {
         var result = new List<(int, string)>();
         if (files.Count == 0) return result;
@@ -321,7 +388,7 @@ internal static class Native
                 if (rc == 0)
                     for (int i = 0; i < count; i++)
                         result.Add((info[i].Process.dwProcessId,
-                            string.IsNullOrWhiteSpace(info[i].strServiceShortName) ? info[i].strAppName : $"{info[i].strAppName}（服務 {info[i].strServiceShortName}）"));
+                            string.IsNullOrWhiteSpace(info[i].strServiceShortName) ? info[i].strAppName : Loc.F("{0}（服務 {1}）", info[i].strAppName, info[i].strServiceShortName)));
             }
             if (rc != 0) return null;
         }

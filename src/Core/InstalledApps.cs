@@ -26,7 +26,7 @@ internal sealed class InstalledApp
     /// <summary>Set when the folder is already linked by a completed AppRelo move.</summary>
     public OperationRecord? MovedBy { get; set; }
 
-    public string StatusText => MovedBy is not null ? "已搬移" : Blocked is not null ? "無法搬移" : Note is not null ? "可搬移（注意）" : "可搬移";
+    public string StatusText => MovedBy is not null ? Loc.T("已搬移") : Blocked is not null ? Loc.T("無法搬移") : Note is not null ? Loc.T("可搬移（注意）") : Loc.T("可搬移");
 }
 
 /// <summary>
@@ -40,9 +40,9 @@ internal static class InstalledApps
     public static List<InstalledApp> Load(IReadOnlyList<OperationRecord> operations)
     {
         var apps = new List<InstalledApp>();
-        Read(apps, RegistryHive.LocalMachine, RegistryView.Registry64, "電腦（64 位元）");
-        Read(apps, RegistryHive.LocalMachine, RegistryView.Registry32, "電腦（32 位元）");
-        Read(apps, RegistryHive.CurrentUser, RegistryView.Default, "目前使用者");
+        Read(apps, RegistryHive.LocalMachine, RegistryView.Registry64, Loc.T("電腦（64 位元）"));
+        Read(apps, RegistryHive.LocalMachine, RegistryView.Registry32, Loc.T("電腦（32 位元）"));
+        Read(apps, RegistryHive.CurrentUser, RegistryView.Default, Loc.T("目前使用者"));
 
         // The 64- and 32-bit views are the same key on 32-bit Windows, and some installers write both.
         apps = apps
@@ -120,35 +120,35 @@ internal static class InstalledApps
 
     private static void Classify(InstalledApp app, List<InstalledApp> all, IReadOnlyList<OperationRecord> operations)
     {
-        if (app.Location.Length == 0) { app.Blocked = "安裝資訊沒有記錄安裝資料夾，請改用「搬移」分頁手動選擇。"; return; }
+        if (app.Location.Length == 0) { app.Blocked = Loc.T("安裝資訊沒有記錄安裝資料夾，請改用「搬移」分頁手動選擇。"); return; }
         string full;
         try { full = LinkPaths.Normalize(Path.GetFullPath(app.Location)); }
-        catch (Exception) { app.Blocked = "安裝資料夾路徑無效。"; return; }
+        catch (Exception) { app.Blocked = Loc.T("安裝資料夾路徑無效。"); return; }
         app.Location = full;
 
         if (operations.FirstOrDefault(o => o.Status == OperationStatus.Completed && LinkPaths.SamePath(o.Source, full)) is { } moved)
         {
             app.MovedBy = moved;
-            app.Blocked = $"已搬移到「{moved.Target}」。要搬回請到「紀錄與還原」。";
+            app.Blocked = Loc.F("已搬移到「{0}」。要搬回請到「紀錄與還原」。", moved.Target);
             return;
         }
         try
         {
-            if (!Directory.Exists(full)) { app.Blocked = "安裝資料夾不存在（程式可能已移除）。"; return; }
+            if (!Directory.Exists(full)) { app.Blocked = Loc.T("安裝資料夾不存在（程式可能已移除）。"); return; }
             if (PathGuard.CheckSource(full) is { } reason) { app.Blocked = reason; return; }
         }
-        catch (Exception ex) { app.Blocked = "無法檢查安裝資料夾：" + ex.Message; return; }
+        catch (Exception ex) { app.Blocked = Loc.T("無法檢查安裝資料夾：") + ex.Message; return; }
 
         var notes = new List<string>();
-        if (app.LocationGuessed) notes.Add("安裝資料夾是從解除安裝程式的位置推測的，請確認路徑正確");
+        if (app.LocationGuessed) notes.Add(Loc.T("安裝資料夾是從解除安裝程式的位置推測的，請確認路徑正確"));
         if (PathGuard.VersionedFolderWarning(full, app.Version) is { } versionWarning)
             notes.Add(versionWarning);
         int sharing = all.Count(o => !ReferenceEquals(o, app) && o.Location.Length > 0
             && (LinkPaths.SamePath(o.Location, full) || LinkPaths.IsUnder(o.Location, full)));
-        if (sharing > 0) notes.Add($"這個資料夾裡還有另外 {sharing} 個程式，會一起搬移");
+        if (sharing > 0) notes.Add(Loc.F("這個資料夾裡還有另外 {0} 個程式，會一起搬移", sharing));
         if (all.Any(o => !ReferenceEquals(o, app) && o.Location.Length > 0 && LinkPaths.IsUnder(full, o.Location) && !LinkPaths.SamePath(full, o.Location)))
-            notes.Add("這個資料夾位在另一個程式的資料夾裡面");
-        if (notes.Count > 0) app.Note = string.Join("；", notes) + "。";
+            notes.Add(Loc.T("這個資料夾位在另一個程式的資料夾裡面"));
+        if (notes.Count > 0) app.Note = string.Join(Loc.T("；"), notes) + Loc.T("。");
     }
 
     /// <summary>Finds an icon source for an app whose DisplayIcon is missing or unusable.</summary>

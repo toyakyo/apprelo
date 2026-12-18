@@ -7,12 +7,12 @@ internal sealed partial class MainForm
 {
     private const string DefaultIconKey = "?default";
 
-    private readonly TabPage appsPage = new("已安裝程式");
-    private readonly TextBox appSearch = new() { Width = 260, PlaceholderText = "搜尋名稱、發行者或路徑" };
+    private readonly TabPage appsPage = new(Loc.T("已安裝程式"));
+    private readonly TextBox appSearch = new() { Width = 260, PlaceholderText = Loc.T("搜尋名稱、發行者或路徑") };
     private readonly ComboBox appView = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
-    private readonly CheckBox onlyMovable = new() { Text = "只顯示可搬移的", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
-    private readonly Button appsRefreshButton = new() { Text = "重新整理", AutoSize = true };
-    private readonly Button moveAppButton = new() { Text = "搬移這個程式…", AutoSize = true, Enabled = false };
+    private readonly CheckBox onlyMovable = new() { Text = Loc.T("只顯示可搬移的"), AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    private readonly Button appsRefreshButton = new() { Text = Loc.T("重新整理"), AutoSize = true };
+    private readonly Button moveAppButton = new() { Text = Loc.T("搬移這個程式…"), AutoSize = true, Enabled = false };
     private readonly ListView appsList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     private readonly Label appDetail = new() { AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
     private readonly ImageList smallIcons = new() { ColorDepth = ColorDepth.Depth32Bit };
@@ -20,7 +20,7 @@ internal sealed partial class MainForm
 
     private List<InstalledApp> allApps = [];
     private readonly Dictionary<InstalledApp, string> iconKeys = [];
-    private static readonly string[] appColumnNames = ["名稱", "狀態", "預估大小", "發行者", "版本", "安裝位置", "來源"];
+    private static readonly string[] appColumnNames = [Loc.T("名稱"), Loc.T("狀態"), Loc.T("預估大小"), Loc.T("發行者"), Loc.T("版本"), Loc.T("安裝位置"), Loc.T("來源")];
     private int appSortColumn;
     private bool appSortAscending = true;
     private CancellationTokenSource? iconCts;
@@ -44,7 +44,7 @@ internal sealed partial class MainForm
         appsList.Columns.Add(appColumnNames[5], 300);
         appsList.Columns.Add(appColumnNames[6], 110);
 
-        appView.Items.AddRange(["詳細清單", "大圖示"]);
+        appView.Items.AddRange([Loc.T("詳細清單"), Loc.T("大圖示")]);
         appView.SelectedIndex = Math.Clamp(settings.AppView, 0, 1);
         appsList.View = appView.SelectedIndex == 0 ? View.Details : View.LargeIcon;
         onlyMovable.Checked = settings.OnlyMovable;
@@ -76,7 +76,7 @@ internal sealed partial class MainForm
         grid.Controls.Add(toolbar, 0, 0);
         grid.Controls.Add(appsList, 0, 1);
         grid.Controls.Add(appDetail, 0, 2);
-        appDetail.Text = "點兩下程式，或選取後按「搬移這個程式…」，再選擇要放到哪個磁碟。";
+        appDetail.Text = Loc.T("點兩下程式，或選取後按「搬移這個程式…」，再選擇要放到哪個磁碟。");
         return grid;
     }
 
@@ -88,20 +88,20 @@ internal sealed partial class MainForm
         appsLoading = true;
         appsDirty = false;
         UpdateAppButtons();
-        appDetail.Text = "正在讀取已安裝程式…";
+        appDetail.Text = Loc.T("正在讀取已安裝程式…");
         try
         {
             var operations = journal.Operations;
             allApps = await Task.Run(() => InstalledApps.Load(operations));
             FillApps();
             int movable = allApps.Count(a => a.Blocked is null);
-            appDetail.Text = $"共 {allApps.Count} 個程式，其中 {movable} 個可以搬移。點兩下程式，或選取後按「搬移這個程式…」。";
+            appDetail.Text = Loc.F("共 {0} 個程式，其中 {1} 個可以搬移。點兩下程式，或選取後按「搬移這個程式…」。", allApps.Count, movable);
             LoadIconsInBackground();
         }
         catch (Exception ex)
         {
-            Log("讀取已安裝程式失敗：" + ex.Message);
-            appDetail.Text = "讀取已安裝程式失敗，仍可在「搬移」分頁手動選擇資料夾。";
+            Log(Loc.T("讀取已安裝程式失敗：") + ex.Message);
+            appDetail.Text = Loc.T("讀取已安裝程式失敗，仍可在「搬移」分頁手動選擇資料夾。");
         }
         finally
         {
@@ -246,9 +246,9 @@ internal sealed partial class MainForm
     private void ShowAppDetail()
     {
         if (SelectedApp is not { } app) return;
-        string where = app.Location.Length > 0 ? app.Location : "（沒有記錄安裝位置）";
-        appDetail.Text = $"{app.Name}：{where}\r\n"
-            + (app.Blocked ?? (app.Note is not null ? "可以搬移。注意：" + app.Note : "可以搬移。點兩下或按「搬移這個程式…」選擇目的地。"));
+        string where = app.Location.Length > 0 ? app.Location : Loc.T("（沒有記錄安裝位置）");
+        appDetail.Text = Loc.F("{0}：{1}\r\n", app.Name, where)
+            + (app.Blocked ?? (app.Note is not null ? Loc.T("可以搬移。注意：") + app.Note : Loc.T("可以搬移。點兩下或按「搬移這個程式…」選擇目的地。")));
     }
 
     private void UpdateAppButtons()
@@ -261,16 +261,16 @@ internal sealed partial class MainForm
     private void StartMoveSelectedApp()
     {
         if (busy || !journalReady || SelectedApp is not { } app) return;
-        if (app.Blocked is not null) { Warn("無法搬移", $"{app.Name}\r\n\r\n{app.Blocked}"); return; }
-        if (app.Note is not null && !ConfirmDanger($"{app.Name}\r\n{app.Location}\r\n\r\n{app.Note}\r\n\r\n要繼續選擇目的地嗎？")) return;
+        if (app.Blocked is not null) { Warn(Loc.T("無法搬移"), $"{app.Name}\r\n\r\n{app.Blocked}"); return; }
+        if (app.Note is not null && !ConfirmDanger(Loc.F("{0}\r\n{1}\r\n\r\n{2}\r\n\r\n要繼續選擇目的地嗎？", app.Name, app.Location, app.Note))) return;
 
         source.Text = app.Location;
         destination.Clear();
         tabs.SelectedTab = movePage;
-        Log($"已選擇「{app.Name}」：{app.Location}");
+        Log(Loc.F("已選擇「{0}」：{1}", app.Name, app.Location));
         if (PickDestination())
         {
-            Log("請確認新目錄並關閉程式，然後按「開始搬移」。");
+            Log(Loc.T("請確認新目錄並關閉程式，然後按「開始搬移」。"));
             migrateButton.Focus();
         }
     }

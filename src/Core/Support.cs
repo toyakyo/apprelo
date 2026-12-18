@@ -52,8 +52,8 @@ internal static class SafeDelete
     {
         var root = new DirectoryInfo(path);
         if (!root.Exists) return;
-        if (root.Parent is null) throw new InvalidOperationException("拒絕刪除磁碟根目錄。");
-        if ((root.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException($"「{path}」是連結，拒絕當成資料夾刪除。");
+        if (root.Parent is null) throw new InvalidOperationException(Loc.T("拒絕刪除磁碟根目錄。"));
+        if ((root.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException(Loc.F("「{0}」是連結，拒絕當成資料夾刪除。", path));
         DeleteContents(root);
         root.Attributes = FileAttributes.Directory;
         root.Delete(false);
@@ -88,19 +88,15 @@ internal static class SafeDelete
 
 internal static class LockCheck
 {
-    private static readonly string[] Priority = [".exe", ".dll", ".sys", ".node", ".pak", ".db", ".sqlite"];
-    private const int MaxFiles = 5000;
-
     /// <summary>
-    /// Lists processes holding files of the tree open. Checks program files first and at most 5000 files.
+    /// Lists processes holding any file of the tree open. Every file is checked (there is no cap), in groups.
     /// Returns null when the check itself could not run.
     /// </summary>
-    public static IReadOnlyList<(int Pid, string Name)>? Find(TreeManifest manifest)
+    public static IReadOnlyList<(int Pid, string Name)>? Find(TreeManifest manifest, CancellationToken token = default)
     {
-        var files = manifest.FilePaths()
-            .OrderBy(f => Priority.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase) ? 0 : 1)
-            .Take(MaxFiles).ToList();
-        try { return Native.FindLockingProcesses(files); }
+        var files = manifest.FilePaths().ToList();
+        try { return Native.FindLockingProcesses(files, token); }
+        catch (OperationCanceledException) { throw; }
         catch { return null; }
     }
 }

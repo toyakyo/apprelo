@@ -14,6 +14,15 @@ internal sealed class OperationRecord
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public string Source { get; set; } = "";
     public string Target { get; set; } = "";
+    /// <summary>
+    /// The target as a volume path (<c>\\?\Volume{guid}\...</c>) that the link points at, so the link keeps working when the
+    /// drive letter changes. Empty for records made before 0.4.0, whose links use the drive-letter path.
+    /// </summary>
+    public string TargetLinkPath { get; set; } = "";
+    /// <summary>Where to look for the new folder on disk: the volume path when there is one, otherwise <see cref="Target"/>.</summary>
+    [JsonIgnore] public string DiskTarget => TargetLinkPath.Length > 0 ? TargetLinkPath : Target;
+    /// <summary>The new folder's current drive path (it follows a drive-letter change); falls back to <see cref="Target"/>.</summary>
+    [JsonIgnore] public string CurrentTarget => TargetLinkPath.Length > 0 ? Native.ToDrivePath(TargetLinkPath) ?? Target : Target;
     public string Backup { get; set; } = "";
     public LinkKind Link { get; set; }
     public OperationStatus Status { get; set; }
@@ -58,7 +67,18 @@ internal sealed class Journal
     public static string DataDirectory { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AppRelo");
 
-    public string FilePath { get; } = Path.Combine(DataDirectory, "operations.json");
+    private readonly string directory;
+
+    public Journal() : this(DataDirectory) { }
+
+    /// <summary>Uses another folder for the journal file; lets tests run without touching the real ProgramData journal.</summary>
+    internal Journal(string directory)
+    {
+        this.directory = directory;
+        FilePath = Path.Combine(directory, "operations.json");
+    }
+
+    public string FilePath { get; }
 
     public IReadOnlyList<OperationRecord> Operations
     {
@@ -81,7 +101,7 @@ internal sealed class Journal
                     // Keep the unreadable file aside instead of overwriting it with an empty journal.
                     string aside = FilePath + ".unreadable-" + DateTime.Now.ToString("yyyyMMddHHmmss");
                     File.Move(FilePath, aside);
-                    log($"紀錄檔無法讀取（{ex.Message}），已另存為「{aside}」，改用新的紀錄檔。");
+                    log(Loc.F("紀錄檔無法讀取（{0}），已另存為「{1}」，改用新的紀錄檔。", ex.Message, aside));
                     model = new FileModel { LegacyImported = true };
                 }
             }
@@ -89,12 +109,12 @@ internal sealed class Journal
             {
                 int imported = ImportLegacy(log);
                 model.LegacyImported = true;
-                if (imported > 0) log($"已匯入 0.1 版的 {imported} 筆搬移紀錄。");
+                if (imported > 0) log(Loc.F("已匯入 0.1 版的 {0} 筆搬移紀錄。", imported));
             }
             foreach (var op in model.Operations.Where(o => o.Status == OperationStatus.InProgress))
             {
                 op.Status = OperationStatus.Interrupted;
-                op.LastError = $"上次執行在「{PhaseName(op.Phase)}」階段中斷。";
+                op.LastError = Loc.F("上次執行在「{0}」階段中斷。", PhaseName(op.Phase));
                 op.UpdatedAt = DateTimeOffset.Now;
             }
             SaveLocked();
@@ -118,9 +138,16 @@ internal sealed class Journal
 
     private void SaveLocked()
     {
-        Directory.CreateDirectory(DataDirectory);
+        Directory.CreateDirectory(directory);
         string temp = FilePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(model, Json));
+        // Write-through and an explicit flush so that, after a power loss, the file is either the old or the new
+        // journal and never a recently "saved" one that only existed in the cache.
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+        {
+            var bytes = new System.Text.UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(model, Json));
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(true);
+        }
         File.Move(temp, FilePath, overwrite: true);
     }
 
@@ -149,30 +176,31 @@ internal sealed class Journal
                 });
                 count++;
             }
-            catch (Exception ex) { log($"略過一筆無法讀取的 0.1 紀錄：{ex.Message}"); }
+            catch (Exception ex) { log(Loc.F("略過一筆無法讀取的 0.1 紀錄：{0}", ex.Message)); }
         }
         return count;
     }
 
     public static string PhaseName(string phase) => phase switch
     {
-        "Copying" => "複製",
-        "Verifying" => "驗證",
-        "Swapping" => "切換連結",
-        "Done" => "完成",
-        "RollbackCopying" => "還原時複製回原位置",
-        "RollbackSwitching" => "還原時切換回原目錄",
-        _ => "未知",
+        "Copying" => Loc.T("複製"),
+        "Verifying" => Loc.T("驗證"),
+        "Swapping" => Loc.T("切換連結"),
+        "Done" => Loc.T("完成"),
+        "Relinking" => Loc.T("重建連結"),
+        "RollbackCopying" => Loc.T("還原時複製回原位置"),
+        "RollbackSwitching" => Loc.T("還原時切換回原目錄"),
+        _ => Loc.T("未知"),
     };
 
     public static string StatusName(OperationStatus status) => status switch
     {
-        OperationStatus.InProgress => "進行中",
-        OperationStatus.Completed => "已搬移",
-        OperationStatus.Failed => "失敗",
-        OperationStatus.Cancelled => "已取消",
-        OperationStatus.RolledBack => "已還原",
-        OperationStatus.Interrupted => "需要處理",
+        OperationStatus.InProgress => Loc.T("進行中"),
+        OperationStatus.Completed => Loc.T("已搬移"),
+        OperationStatus.Failed => Loc.T("失敗"),
+        OperationStatus.Cancelled => Loc.T("已取消"),
+        OperationStatus.RolledBack => Loc.T("已還原"),
+        OperationStatus.Interrupted => Loc.T("需要處理"),
         _ => status.ToString(),
     };
 }

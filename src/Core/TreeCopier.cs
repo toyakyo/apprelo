@@ -4,6 +4,12 @@ using System.Security.Principal;
 
 namespace AppRelo.Core;
 
+/// <summary>What a copy could not preserve. Permission problems matter: the copy would have different access rights.</summary>
+internal sealed record CopyReport(int AclFailures, IReadOnlyList<string> AclSamples)
+{
+    public static readonly CopyReport Clean = new(0, []);
+}
+
 internal static class TreeCopier
 {
     private const FileAttributes CopyableDirectoryAttributes =
@@ -15,16 +21,18 @@ internal static class TreeCopier
     /// permissions are copied (the top folder receives the source's full effective permissions).
     /// Problems that do not affect file content are reported through <paramref name="warn"/>.
     /// </summary>
-    public static void Copy(TreeManifest manifest, string target, Action<long> onBytes, Action<int> onFileDone,
+    public static CopyReport Copy(TreeManifest manifest, string target, Action<long> onBytes, Action<int> onFileDone,
         Action<string> warn, CancellationToken token)
     {
         string source = manifest.Root;
         Directory.CreateDirectory(target);
         int aclWarnings = 0;
+        var aclSamples = new List<string>();
         void AclWarn(string path, Exception ex)
         {
-            if (++aclWarnings <= 5) warn($"權限未能複製：{path}（{ex.Message}）");
-            else if (aclWarnings == 6) warn("還有更多權限未能複製的項目，不再逐一列出。");
+            if (aclSamples.Count < 10) aclSamples.Add(Loc.F("{0}（{1}）", path, ex.Message));
+            if (++aclWarnings <= 5) warn(Loc.F("權限未能複製：{0}（{1}）", path, ex.Message));
+            else if (aclWarnings == 6) warn(Loc.T("還有更多權限未能複製的項目，不再逐一列出。"));
         }
 
         int filesDone = 0;
@@ -73,8 +81,26 @@ internal static class TreeCopier
                 dst.CreationTimeUtc = src.CreationTimeUtc;
                 dst.LastWriteTimeUtc = src.LastWriteTimeUtc;
             }
-            catch (Exception ex) { warn($"資料夾屬性或時間未能保留：{to}（{ex.Message}）"); }
+            catch (Exception ex) { warn(Loc.F("資料夾屬性或時間未能保留：{0}（{1}）", to, ex.Message)); }
         }
+        return new CopyReport(aclWarnings, aclSamples);
+    }
+
+    /// <summary>
+    /// Inherit-only entries (for example CREATOR OWNER or "Users: read &amp; execute" on a drive root) are stored with generic
+    /// rights such as GENERIC_ALL, which <see cref="FileSystemAccessRule"/> refuses. Replaces them by the equivalent file rights.
+    /// </summary>
+    internal static FileSystemRights MapGenericRights(FileSystemRights rights)
+    {
+        const int genericAll = 0x10000000, genericExecute = 0x20000000, genericWrite = 0x40000000;
+        const uint genericRead = 0x80000000;
+        uint mask = unchecked((uint)(int)rights);
+        var result = (FileSystemRights)(int)(mask & ~(uint)(genericAll | genericExecute | genericWrite) & ~genericRead);
+        if ((mask & genericAll) != 0) result |= FileSystemRights.FullControl;
+        if ((mask & genericRead) != 0) result |= FileSystemRights.Read | FileSystemRights.Synchronize;
+        if ((mask & genericWrite) != 0) result |= FileSystemRights.Write | FileSystemRights.ReadPermissions | FileSystemRights.Synchronize;
+        if ((mask & genericExecute) != 0) result |= FileSystemRights.ExecuteFile | FileSystemRights.ReadAttributes | FileSystemRights.ReadPermissions | FileSystemRights.Synchronize;
+        return result;
     }
 
     /// <summary>
@@ -94,7 +120,7 @@ internal static class TreeCopier
         var rules = whole ? from.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList() : explicitRules;
         if (whole || from.AreAccessRulesProtected) to.SetAccessRuleProtection(true, false);
         foreach (var rule in rules)
-            to.AddAccessRule(new FileSystemAccessRule(rule.IdentityReference, rule.FileSystemRights, rule.InheritanceFlags, rule.PropagationFlags, rule.AccessControlType));
+            to.AddAccessRule(new FileSystemAccessRule(rule.IdentityReference, MapGenericRights(rule.FileSystemRights), rule.InheritanceFlags, rule.PropagationFlags, rule.AccessControlType));
 
         if (destination is DirectoryInfo d) d.SetAccessControl((DirectorySecurity)to);
         else ((FileInfo)destination).SetAccessControl((FileSecurity)to);
@@ -111,13 +137,18 @@ internal static class TreeVerifier
         foreach (var e in actual.Entries) actualByPath[e.RelativePath] = e;
         foreach (var e in expected.Entries)
         {
-            if (!actualByPath.Remove(e.RelativePath, out var a)) { problems.Add($"缺少：{e.RelativePath}"); continue; }
-            if (a.Kind != e.Kind) problems.Add($"類型不同：{e.RelativePath}");
-            else if (e.Kind == EntryKind.File && a.Length != e.Length) problems.Add($"大小不同：{e.RelativePath}（{e.Length:N0} → {a.Length:N0}）");
+            if (!actualByPath.Remove(e.RelativePath, out var a)) { problems.Add(Loc.F("缺少：{0}", e.RelativePath)); continue; }
+            if (a.Kind != e.Kind) problems.Add(Loc.F("類型不同：{0}", e.RelativePath));
+            else if (e.Kind == EntryKind.File && a.Length != e.Length) problems.Add(Loc.F("大小不同：{0}（{1:N0} → {2:N0}）", e.RelativePath, e.Length, a.Length));
+            else if (e.Kind == EntryKind.File && e.LastWriteUtc != default && a.LastWriteUtc != default
+                     && (e.LastWriteUtc - a.LastWriteUtc).Duration() > TimeSpan.FromSeconds(2))
+                problems.Add(Loc.F("修改時間不同：{0}", e.RelativePath));
+            else if (e.Kind == EntryKind.File && e.Attributes is { } wanted && a.Attributes is { } got && wanted != got)
+                problems.Add(Loc.F("檔案屬性不同：{0}（{1} → {2}）", e.RelativePath, wanted, got));
             else if (e.IsLink && !string.Equals(LinkPaths.Normalize(e.LinkTarget ?? ""), LinkPaths.Normalize(a.LinkTarget ?? ""), StringComparison.OrdinalIgnoreCase))
-                problems.Add($"連結目標不同：{e.RelativePath}");
+                problems.Add(Loc.F("連結目標不同：{0}", e.RelativePath));
         }
-        foreach (var extra in actualByPath.Keys) problems.Add($"多出：{extra}");
+        foreach (var extra in actualByPath.Keys) problems.Add(Loc.F("多出：{0}", extra));
         return problems;
     }
 
@@ -128,9 +159,12 @@ internal static class TreeVerifier
         foreach (var e in expected.Entries.Where(x => x.Kind == EntryKind.File))
         {
             token.ThrowIfCancellationRequested();
-            byte[] a = Hash(Path.Combine(expected.Root, e.RelativePath), _ => { }, token);
+            // Read both files at the same time; they are usually on different drives.
+            string sourcePath = Path.Combine(expected.Root, e.RelativePath);
+            var sourceHash = Task.Run(() => Hash(sourcePath, _ => { }, token), token);
             byte[] b = Hash(Path.Combine(actualRoot, e.RelativePath), onBytes, token);
-            if (!a.AsSpan().SequenceEqual(b)) problems.Add($"內容不同：{e.RelativePath}");
+            byte[] a = sourceHash.GetAwaiter().GetResult();
+            if (!a.AsSpan().SequenceEqual(b)) problems.Add(Loc.F("內容不同：{0}", e.RelativePath));
         }
         return problems;
     }

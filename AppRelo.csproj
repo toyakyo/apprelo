@@ -10,15 +10,21 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RootNamespace>AppRelo</RootNamespace>
 
-    <!-- Bump on every functional change. -->
-    <Version>0.3.0</Version>
-    <AssemblyVersion>0.3.0.0</AssemblyVersion>
-    <FileVersion>0.3.0.0</FileVersion>
-    <InformationalVersion>0.3.0</InformationalVersion>
+    <!-- The only place the version is written. Bump it on every functional change and add a matching CHANGELOG entry
+         (a unit test checks they agree). The assembly, file and product versions are derived from it. -->
+    <Version>0.5.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>AppRelo</Product>
     <Description>Relocate an application folder to another NTFS volume and keep the original path through a link.</Description>
     <Copyright>Copyright (c) 2026 AppRelo contributors</Copyright>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The test project lives below this folder; keep its sources out of the app. -->
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <None Remove="tests\**" />
+    <InternalsVisibleTo Include="AppRelo.Tests" />
+  </ItemGroup>
 </Project>

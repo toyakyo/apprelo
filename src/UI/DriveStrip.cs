@@ -134,7 +134,7 @@ internal sealed class DriveCard : Control
     private void SetTip()
     {
         var s = Snapshot;
-        tip.SetToolTip(this, $"{s.Name} {s.Label}\r\n{s.Format}\r\n已使用 {AppInfo.FormatBytes(s.Used)}\r\n剩餘 {AppInfo.FormatBytes(s.Free)}（{s.FreeRatio:P0}）\r\n總容量 {AppInfo.FormatBytes(s.Total)}");
+        tip.SetToolTip(this, Loc.F("{0} {1}\r\n{2}\r\n已使用 {3}\r\n剩餘 {4}（{5:P0}）\r\n總容量 {6}", s.Name, s.Label, s.Format, AppInfo.FormatBytes(s.Used), AppInfo.FormatBytes(s.Free), s.FreeRatio, AppInfo.FormatBytes(s.Total)));
     }
 
     public static Color LevelColor(DriveLevel level) => level switch
@@ -199,7 +199,7 @@ internal sealed class DriveCard : Control
                 g.FillPath(fillBrush, fillPath);
             }
 
-            string text = $"剩餘 {AppInfo.FormatBytes(s.Free)} / {AppInfo.FormatBytes(s.Total)}";
+            string text = Loc.F("剩餘 {0} / {1}", AppInfo.FormatBytes(s.Free), AppInfo.FormatBytes(s.Total));
             TextRenderer.DrawText(g, text, smallFont, new Rectangle((int)tx, 40, (int)tw, 16),
                 s.Level == DriveLevel.Critical ? Red : SystemColors.GrayText,
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);

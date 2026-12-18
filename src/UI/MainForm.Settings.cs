@@ -39,6 +39,7 @@ internal sealed partial class MainForm
         settings.Width = bounds.Width;
         settings.Height = bounds.Height;
         settings.Maximized = WindowState == FormWindowState.Maximized;
+        settings.VerifyContent = verifyContent.Checked;
         settings.OnlyMovable = onlyMovable.Checked;
         settings.AppSortColumn = appSortColumn;
         settings.AppSortAscending = appSortAscending;

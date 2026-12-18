@@ -3,7 +3,10 @@ namespace AppRelo.Core;
 internal enum EntryKind { Directory, File, Junction, DirectorySymlink, FileSymlink }
 
 /// <summary>One item below a scanned root. Links are recorded as links and never followed.</summary>
-internal sealed record TreeEntry(string RelativePath, EntryKind Kind, long Length, string? LinkTarget)
+/// <param name="LastWriteUtc">Files only; <c>default</c> when not recorded (then it is not compared).</param>
+/// <param name="Attributes">Files only: read-only, hidden and system flags; null when not recorded.</param>
+internal sealed record TreeEntry(string RelativePath, EntryKind Kind, long Length, string? LinkTarget,
+    DateTime LastWriteUtc = default, FileAttributes? Attributes = null)
 {
     public bool IsLink => Kind is EntryKind.Junction or EntryKind.DirectorySymlink or EntryKind.FileSymlink;
 }
@@ -37,6 +40,8 @@ internal static class TreeScanner
 {
     private const uint IO_REPARSE_TAG_DEDUP = 0x80000013;
     private const uint IO_REPARSE_TAG_WOF = 0x80000017;
+    /// <summary>Attributes a copy must keep (the archive bit and indexing flags change legitimately).</summary>
+    internal const FileAttributes ComparedAttributes = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
 
     private static readonly EnumerationOptions Options = new()
     {
@@ -79,7 +84,7 @@ internal static class TreeScanner
                         else if (tag == Native.IO_REPARSE_TAG_SYMLINK && target is not null)
                             manifest.Add(new TreeEntry(relative, EntryKind.DirectorySymlink, 0, target));
                         else
-                            throw new NotSupportedException($"「{info.FullName}」是 AppRelo 無法重建的特殊資料夾（類型 0x{tag:X8}，例如雲端同步或磁碟掛載點）。請先處理這個資料夾再搬移。");
+                            throw new NotSupportedException(Loc.F("「{0}」是 AppRelo 無法重建的特殊資料夾（類型 0x{1:X8}，例如雲端同步或磁碟掛載點）。請先處理這個資料夾再搬移。", info.FullName, tag));
                         continue;
                     }
                     if (tag == Native.IO_REPARSE_TAG_SYMLINK && info.LinkTarget is { } fileTarget)
@@ -90,7 +95,7 @@ internal static class TreeScanner
                     // Deduplicated and Windows-compressed (WOF) files read back as ordinary content; anything else
                     // (cloud placeholders, app execution aliases, vendor tags) could download, fail or lose meaning.
                     if (tag != IO_REPARSE_TAG_DEDUP && tag != IO_REPARSE_TAG_WOF)
-                        throw new NotSupportedException($"「{info.FullName}」是 AppRelo 無法安全複製的特殊檔案（類型 0x{tag:X8}，例如雲端同步的線上檔案或應用程式別名）。請先處理這個檔案再搬移。");
+                        throw new NotSupportedException(Loc.F("「{0}」是 AppRelo 無法安全複製的特殊檔案（類型 0x{1:X8}，例如雲端同步的線上檔案或應用程式別名）。請先處理這個檔案再搬移。", info.FullName, tag));
                 }
 
                 if (isDirectory)
@@ -100,7 +105,8 @@ internal static class TreeScanner
                 }
                 else
                 {
-                    manifest.Add(new TreeEntry(relative, EntryKind.File, ((FileInfo)info).Length, null));
+                    manifest.Add(new TreeEntry(relative, EntryKind.File, ((FileInfo)info).Length, null,
+                        info.LastWriteTimeUtc, info.Attributes & ComparedAttributes));
                 }
                 if (++seen % 500 == 0) onCount?.Invoke(seen);
             }
@@ -111,8 +117,13 @@ internal static class TreeScanner
         return manifest;
     }
 
-    private static bool IsVolumeTarget(string target) =>
-        target.Contains("Volume{", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True for a volume mount point (a junction to the root of a volume), which cannot be recreated by copying.
+    /// A junction to a folder inside a volume (what AppRelo itself creates) is an ordinary link.
+    /// </summary>
+    internal static bool IsVolumeTarget(string target) =>
+        System.Text.RegularExpressions.Regex.IsMatch(LinkPaths.Normalize(target), @"^Volume\{[^}]+\}\\?$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 }
 
 internal static class LinkPaths
@@ -125,6 +136,26 @@ internal static class LinkPaths
         if (p.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) p = @"\\" + p[4..];
         return p.Length > 3 ? p.TrimEnd('\\') : p;
     }
+
+    /// <summary>
+    /// A form of <paramref name="path"/> that compares equal for the same folder however it is written: drive paths are
+    /// converted to <c>Volume{guid}\relative</c>, so a link made with a volume path matches the drive path it was made from.
+    /// </summary>
+    public static string Canonical(string path)
+    {
+        string n = Normalize(path);
+        if (n.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase)) return n.TrimEnd('\\');
+        try
+        {
+            string? volume = Native.GetVolumeTargetPath(n);
+            if (volume is not null) return Normalize(volume).TrimEnd('\\');
+        }
+        catch (Exception) { /* fall back to the plain path */ }
+        return Normalize(Path.GetFullPath(n)).TrimEnd('\\');
+    }
+
+    /// <summary>True when two paths name the same folder, treating a volume path and its drive path as equal.</summary>
+    public static bool SameLink(string a, string b) => string.Equals(Canonical(a), Canonical(b), StringComparison.OrdinalIgnoreCase);
 
     public static bool SamePath(string a, string b) =>
         string.Equals(Normalize(Path.GetFullPath(a)), Normalize(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);

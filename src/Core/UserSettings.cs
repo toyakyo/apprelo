@@ -15,6 +15,12 @@ internal sealed class UserSettings
     public int? Height { get; set; }
     public bool Maximized { get; set; }
 
+    /// <summary>Compare file contents (SHA-256) after copying. On by default because it is the only check that proves the copy is identical.</summary>
+    public bool VerifyContent { get; set; } = true;
+
+    /// <summary>Display language: "auto" (follow Windows), "zh-TW" or "en". Applied at the next start.</summary>
+    public string Language { get; set; } = Loc.Auto;
+
     public bool OnlyMovable { get; set; }
     public int AppSortColumn { get; set; }
     public bool AppSortAscending { get; set; } = true;

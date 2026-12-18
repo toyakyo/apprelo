@@ -2,9 +2,9 @@
 
 AppRelo is a Windows desktop tool for relocating a selected application directory to another NTFS volume while keeping the original path available through a junction or directory symbolic link.
 
-> **Early release (0.2).** Registry editing and installer integration are not implemented; the installed-programs list only reads the registry. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
+> **Early release.** Registry editing and installer integration are not implemented; the installed-programs list only reads the registry. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
 
-## What 0.2 does
+## What it does
 
 **Drive bar** (above the tabs): one card per local drive with a capacity bar and free/total size, refreshed every two seconds; red below 10% free, amber below 20%, green otherwise. Window size/position, the movable-only filter and the program list's sort order are remembered in `%ProgramData%\AppRelo\settings.json`.
 
@@ -21,22 +21,27 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 1. Runs elevated only, one instance at a time.
 2. Validates the source and destination: the destination must not exist yet, must be on a different local fixed NTFS volume (compared by volume identity; subst drives are refused), and neither path may lie in a protected area (including any `WindowsApps` or `WpSystem` folder) or pass through an existing link.
 3. Scans the source without following links. Junctions and symbolic links inside it are recreated as links; cloud placeholders (files or folders), app execution aliases, volume mount points and other unknown reparse points stop the move.
-4. Checks free space and lists programs that hold files in the folder open (Restart Manager). AppRelo never terminates processes; if Windows cannot perform the check, it says so and asks.
-5. Copies in the background with progress and cancellation. Files keep their content, attributes, alternate data streams, creation and last-write times; folders keep attributes and times; explicit permissions are copied, and the new top folder receives the source's full effective permissions. Long paths are supported.
-6. Rescans the source and verifies the copy against it, so files written during the copy are caught: same paths, kinds, file sizes and link targets, including empty folders. Optional SHA-256 comparison of every file.
-7. Renames the source to `<name>.apprelo-backup-<timestamp>`, creates the link at the original path and checks that it points at the copy.
+4. Checks free space and lists programs that hold files in the folder open (Restart Manager, every file). AppRelo never terminates processes; if Windows cannot perform the check, it says so and asks.
+5. Copies in the background with progress and cancellation. Files keep their content, attributes, alternate data streams, creation and last-write times; folders keep attributes and times; explicit permissions are copied, and the new top folder receives the source's full effective permissions. Long paths are supported. If some permissions cannot be copied, AppRelo lists them and asks; the default is to cancel.
+6. Rescans the source and verifies the copy against it, so files written during the copy are caught: same paths, kinds, file sizes, modification times, read-only/hidden/system attributes and link targets, including empty folders. A SHA-256 comparison of every file is on by default (untick it only for speed).
+7. Renames the source to `<name>.apprelo-backup-<timestamp>`, creates the link at the original path and checks that it points at the copy. The link names the volume (`\\?\Volume{GUID}\…`), not a drive letter, so it keeps working if drive letters are reassigned (it still cannot work while the disk is offline).
 8. If copying or verification fails or is cancelled, the partial copy is deleted and the source is left untouched. If the link cannot be created, the source is renamed back.
 
 **History and recovery** (`紀錄與還原` tab)
 
 - Every move and rollback is journaled in `%ProgramData%\AppRelo\operations.json` before work starts, with its current phase. Records written by 0.1 to `%LOCALAPPDATA%\AppRelo\operations.jsonl` are imported once.
 - **Rollback** either renames the retained backup back (fast; changes made after the move are lost) or copies the current contents of the new location back and verifies them (keeps changes; works after the backup was deleted).
-- **Delete backup** once the application has been confirmed to work. Refused when the link is not healthy.
+- **Delete backup** once the application has been confirmed to work. Refused when the link is not healthy. Right after a move AppRelo asks you to try the program and then whether to delete the backup immediately (default: no, keep it).
 - **Delete new-location copy** after a rollback.
 - **Resolve interrupted** operations after a crash or power loss: AppRelo works out whether the switch happened and either cleans up the partial copy, puts the original back, or marks the move as completed. When the state is ambiguous it changes nothing and shows what it found.
+- **Upgrade link** turns a link made by an older version (drive-letter based) into a volume link. Only the link is replaced.
 - **Check link**, open either folder in Explorer.
 
 Deletions only ever remove links as links and never follow them. A log of each day's actions is written to `%ProgramData%\AppRelo\logs`.
+
+## Language
+
+The interface is available in Traditional Chinese and English. Pick **Auto / 繁體中文 / English** with the language box at the top right; the choice is saved in `settings.json` and applies at the next start (Auto follows the Windows display language). Source strings are written in Chinese and wrapped in `Loc.T` / `Loc.F`; the English text lives in `src/Core/Strings.En.cs`. A unit test fails if a string has no English entry or a Chinese string is left outside `Loc`.
 
 ## Build
 
@@ -47,7 +52,15 @@ dotnet build .\AppRelo.csproj -c Release
 dotnet run --project .\AppRelo.csproj
 ```
 
-The version lives in `AppRelo.csproj` (`Version`, `AssemblyVersion`, `FileVersion`) and `app.manifest`; bump it with every functional change.
+The version is written in one place, `<Version>` in `AppRelo.csproj`; bump it with every functional change and add a matching entry to `CHANGELOG.md` (a unit test checks that they agree).
+
+## Tests
+
+```powershell
+dotnet test .\tests\AppRelo.Tests\AppRelo.Tests.csproj
+```
+
+The xUnit tests cover the protected-path policy, link/tree scanning, verification, safe deletion and the interrupted-operation recovery plans. They create and delete temporary folders and junctions below the test output folder (or `<drive>:\apprelo-tests` when the repository is inside a user profile); they never touch `%ProgramData%\AppRelo`.
 
 ## Manual recovery
 
