@@ -2,7 +2,7 @@
 
 AppRelo is a Windows desktop tool for relocating a selected application directory to another NTFS volume while keeping the original path available through a junction or directory symbolic link.
 
-> **Early release.** Registry editing and installer integration are not implemented; the installed-programs list only reads the registry. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
+> **Early release.** Installer integration is not implemented. Registry updates are optional, reviewed item by item and can be undone; see "Registry paths" below. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
 
 ## What it does
 
@@ -38,6 +38,17 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 - **Check link**, open either folder in Explorer.
 
 Deletions only ever remove links as links and never follow them. A log of each day's actions is written to `%ProgramData%\AppRelo\logs`.
+
+## Registry paths
+
+Some programs store their absolute install path in the registry. After a move AppRelo offers (and the history tab's **Update registry…** button repeats) a search of `HKLM\SOFTWARE` (including WOW6432Node), the service list and `HKCU\Software` for values that name the original folder. The search only reads. You then review every value and tick the ones to change:
+
+- Only string, expandable-string and multi-string values are changed, and their type is kept. Binary and numeric values are never touched (binary values that contain the path are only counted).
+- It is never a broad text replacement: only the whole path is replaced, at path boundaries (so `C:\Program Files\App` does not match `App2` or `App Suite`). `%ProgramFiles%`-style, 8.3 short, forward-slash and `\??\` spellings are recognised.
+- Uninstall information, App Paths, startup entries and file associations are ticked by default; services and other settings are not. Windows Installer data is never scanned.
+- Before anything is written the old content is saved as a `.reg` file (`%ProgramData%\AppRelo\registry\<id>-before.reg`, double-click to import) and in a JSON record. A value changed since the scan is skipped; if a write fails the values already written are put back. **Restore registry** (and the question after a rollback) puts back only values that still hold the new text.
+
+Since the original path stays as a link, most programs keep working without this step; it is for settings that should point straight at the new location.
 
 ## Program Files folders on other drives
 
@@ -76,8 +87,8 @@ If AppRelo itself cannot be used: close the application, remove the link at the 
 
 Shipped versions are listed in [CHANGELOG.md](CHANGELOG.md); the current release is in `AppRelo.csproj`.
 
-- **Done:** guarded folder mover with copy verification and junction/symlink; operation history, rollback, interrupted-operation recovery, cancellation and progress; ACL/time/attribute preservation, locked-file detection, protected-path policy and SHA-256 verification; installed-programs list; drive capacity strip; volume-based links; Traditional Chinese, English and Japanese interface; one-click `Program Files` folders and automatic destination mapping.
-- **Next — registry workflow (not started, no version assigned):** explicit reviewed registry value selection, type-aware path update, `.reg` backup, transactional journal and rollback; never broad text replacement. Until then AppRelo does not edit the registry, so programs that store absolute paths there or in their own settings may still point at the original path.
+- **Done:** registry path update with review, `.reg` backup and restore; guarded folder mover with copy verification and junction/symlink; operation history, rollback, interrupted-operation recovery, cancellation and progress; ACL/time/attribute preservation, locked-file detection, protected-path policy and SHA-256 verification; installed-programs list; drive capacity strip; volume-based links; Traditional Chinese, English and Japanese interface; one-click `Program Files` folders and automatic destination mapping.
+- **Next:** installer/uninstaller integration is not planned yet; suggestions welcome.
 - **1.0 — release readiness:** supported-app policy, signed installer, accessibility, and Windows version matrix.
 
 ## Design references

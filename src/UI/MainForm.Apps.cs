@@ -11,8 +11,8 @@ internal sealed partial class MainForm
     private readonly TextBox appSearch = new() { Width = 260, PlaceholderText = Loc.T("搜尋名稱、發行者或路徑") };
     private readonly ComboBox appView = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
     private readonly CheckBox onlyMovable = new() { Text = Loc.T("只顯示可搬移的"), AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
-    private readonly Button appsRefreshButton = new() { Text = Loc.T("重新整理"), AutoSize = true };
-    private readonly Button moveAppButton = new() { Text = Loc.T("搬移這個程式…"), AutoSize = true, Enabled = false };
+    private readonly Button appsRefreshButton = new() { Enabled = true };
+    private readonly Button moveAppButton = new() { Enabled = false };
     private readonly ListView appsList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     private readonly Label appDetail = new() { AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
     private readonly ImageList smallIcons = new() { ColorDepth = ColorDepth.Depth32Bit };

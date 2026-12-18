@@ -192,6 +192,7 @@ internal sealed class DriveCard : Control
         if (offerButton)
         {
             createButton.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            ButtonStyle.Neutral(createButton);
             createButton.Click += (_, _) => CreateProgramFoldersRequested?.Invoke(Snapshot);
             Controls.Add(createButton);
         }

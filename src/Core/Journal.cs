@@ -64,8 +64,11 @@ internal sealed class Journal
     private readonly object gate = new();
     private FileModel model = new();
 
+    /// <summary>%ProgramData%\AppRelo, or the folder named by APPRELO_DATA_DIR (lets a non-elevated test or screenshot run avoid the real, admin-only folder).</summary>
     public static string DataDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AppRelo");
+        Environment.GetEnvironmentVariable("APPRELO_DATA_DIR") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AppRelo");
 
     private readonly string directory;
 

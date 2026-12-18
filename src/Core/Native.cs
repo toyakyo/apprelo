@@ -95,6 +95,19 @@ internal static class Native
         return (data.dwFileAttributes & FileAttributes.ReparsePoint) != 0 ? data.dwReserved0 : 0;
     }
 
+    // ---------------------------------------------------------------- short (8.3) path
+
+    [DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetShortPathName(string longPath, StringBuilder shortPath, int bufferLength);
+
+    /// <summary>The 8.3 spelling of an existing path (for example <c>C:\PROGRA~1\App</c>), or null when there is none.</summary>
+    public static string? GetShortPath(string path)
+    {
+        var sb = new StringBuilder(520);
+        int n = GetShortPathName(path, sb, sb.Capacity);
+        return n > 0 && n < sb.Capacity ? sb.ToString() : null;
+    }
+
     // ---------------------------------------------------------------- drive bus type
 
     private const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400;

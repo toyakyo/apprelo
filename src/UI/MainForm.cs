@@ -27,7 +27,8 @@ internal sealed partial class MainForm : Form
     private readonly Label progressLabel = new() { AutoSize = true, Text = "" };
 
     // History tab
-    private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
+    private readonly HeaderlessTabControl tabs = new() { Dock = DockStyle.Fill };
+    private HeaderBar header = null!;
     private readonly TabPage movePage = new(Loc.T("搬移"));
     private readonly TabPage historyPage = new(Loc.T("紀錄與還原"));
     private readonly ListView history = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
@@ -41,7 +42,7 @@ internal sealed partial class MainForm : Form
     private readonly Button openTargetButton = new() { Text = Loc.T("開啟新目錄"), AutoSize = true };
     private readonly Button refreshButton = new() { Text = Loc.T("重新整理"), AutoSize = true };
 
-    private readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
+    private readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
 
     public MainForm()
     {
@@ -60,13 +61,11 @@ internal sealed partial class MainForm : Form
         tabs.TabPages.Add(appsPage);
         tabs.TabPages.Add(movePage);
         tabs.TabPages.Add(historyPage);
-        // The three tabs are the whole app, so let their headers share the full width instead of hugging the left edge.
-        tabs.SizeMode = TabSizeMode.Fixed;
-        tabs.DrawMode = TabDrawMode.OwnerDrawFixed; // each tab gets its own colour so the three functions are easy to tell apart
-        tabs.DrawItem += DrawTabHeader;
-        tabs.Padding = new Point(12, 6);
-        tabs.Resize += (_, _) => FitTabHeaders();
-        HandleCreated += (_, _) => FitTabHeaders();
+        tabs.Appearance = TabAppearance.Normal;
+        header = new HeaderBar(Icon);
+        header.SetTabs(tabs.TabPages.Cast<TabPage>().Select(p => p.Text));
+        header.SelectedChanged += (_, _) => tabs.SelectedIndex = header.SelectedIndex;
+        tabs.SelectedIndexChanged += (_, _) => header.SelectedIndex = tabs.SelectedIndex;
         tabs.SelectedIndexChanged += async (_, _) => { if (tabs.SelectedTab == appsPage && appsDirty) await LoadAppsAsync(); };
 
         var logGroup = new GroupBox { Text = Loc.T("紀錄"), Dock = DockStyle.Fill, Padding = new Padding(8) };
@@ -80,6 +79,10 @@ internal sealed partial class MainForm : Form
         root.Controls.Add(tabs, 0, 1);
         root.Controls.Add(logGroup, 0, 2);
         Controls.Add(root);
+        Controls.Add(header);
+        BackColor = PageBack;
+        foreach (TabPage page in tabs.TabPages) page.BackColor = PageBack;
+        HandleCreated += (_, _) => HeaderBar.ApplyTitleBar(this);
 
         FormClosing += (_, e) =>
         {
@@ -88,35 +91,47 @@ internal sealed partial class MainForm : Form
             MessageBox.Show(this, Loc.T("作業進行中。請先按「取消」或等它完成再關閉。"), "AppRelo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         StyleButtons();
+        ButtonStyle.NeutralAll(this);
         Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); };
     }
 
     // ------------------------------------------------------------------ colours
 
-    private static readonly Color[] TabColors = [Color.FromArgb(15, 108, 189), Color.FromArgb(122, 79, 181), Color.FromArgb(194, 94, 0)];
-    private static readonly Color TabIdle = Color.FromArgb(232, 235, 240);
+    private static readonly Color PageBack = Color.FromArgb(244, 246, 249);
     private static readonly Color Accent = Color.FromArgb(15, 108, 189);
-
-    /// <summary>The selected tab is filled with its own colour and white bold text; the others are light with a coloured bottom edge.</summary>
-    private void DrawTabHeader(object? sender, DrawItemEventArgs e)
-    {
-        var color = TabColors[e.Index % TabColors.Length];
-        bool selected = e.Index == tabs.SelectedIndex;
-        var bounds = Rectangle.Inflate(e.Bounds, -1, 0);
-        using (var fill = new SolidBrush(selected ? color : TabIdle)) e.Graphics.FillRectangle(fill, bounds);
-        if (!selected)
-            using (var bar = new SolidBrush(color)) e.Graphics.FillRectangle(bar, bounds.X, bounds.Bottom - 4, bounds.Width, 4);
-        using var font = new Font(tabs.Font, selected ? FontStyle.Bold : FontStyle.Regular);
-        TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, font, bounds,
-            selected ? Color.White : Color.FromArgb(40, 40, 40),
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-    }
 
     /// <summary>The main actions are blue, the destructive ones red, so they stand out from the neutral buttons.</summary>
     private void StyleButtons()
     {
-        foreach (var button in new[] { moveAppButton, migrateButton }) MakePrimary(button);
+        MakePrimary(migrateButton);
+        MakeIconButton(appsRefreshButton, Loc.T("重新整理已安裝程式清單"), ToolIcons.Refresh, Color.FromArgb(50, 50, 50), Color.FromArgb(160, 160, 160), primary: false);
+        MakeIconButton(moveAppButton, Loc.T("搬移這個程式…（先選取程式，再選擇要放到哪個磁碟）"), ToolIcons.Move, Color.White, Color.FromArgb(130, 134, 140), primary: true);
         foreach (var button in new[] { deleteBackupButton, deleteTargetButton }) button.ForeColor = Color.FromArgb(176, 32, 32);
+    }
+
+    private readonly ToolTip toolTips = new();
+
+    /// <summary>An icon-only toolbar button: the icon is redrawn grey when the button is disabled, and the tooltip names the action.</summary>
+    private void MakeIconButton(Button button, string tip, Func<Color, int, Bitmap> draw, Color enabledColor, Color disabledColor, bool primary)
+    {
+        int icon = (int)Math.Round(20 * DeviceDpi / 96.0);
+        button.AutoSize = false;
+        button.Size = new Size((int)Math.Round(40 * DeviceDpi / 96.0), (int)Math.Round(30 * DeviceDpi / 96.0));
+        button.Text = "";
+        button.ImageAlign = ContentAlignment.MiddleCenter;
+        button.Margin = new Padding(6, 2, 3, 2);
+        button.AccessibleName = tip;
+        toolTips.SetToolTip(button, tip);
+        if (primary) { button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderSize = 0; }
+        void Paint()
+        {
+            var old = button.Image;
+            button.Image = draw(button.Enabled ? enabledColor : disabledColor, icon);
+            old?.Dispose();
+            if (primary) button.BackColor = button.Enabled ? Accent : Color.FromArgb(214, 218, 224);
+        }
+        button.EnabledChanged += (_, _) => Paint();
+        Paint();
     }
 
     private static void MakePrimary(Button button)
@@ -137,14 +152,6 @@ internal sealed partial class MainForm : Form
     // ------------------------------------------------------------------ layout
 
     /// <summary>The drive cards on the left and the language box on the right.</summary>
-    private void FitTabHeaders()
-    {
-        if (tabs.TabCount == 0 || tabs.ClientSize.Width <= 0) return;
-        int width = Math.Max(80, (tabs.ClientSize.Width - 4) / tabs.TabCount);
-        var size = new Size(width, Math.Max(32, tabs.Font.Height + 14));
-        if (tabs.ItemSize != size) tabs.ItemSize = size; // setting it resizes the control, which raises Resize again
-    }
-
     private Control BuildTopRow()
     {
         var languageBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
@@ -209,7 +216,7 @@ internal sealed partial class MainForm : Form
             AutoSize = true,
             MaximumSize = new Size(820, 0),
             ForeColor = SystemColors.GrayText,
-            Text = Loc.T("搬移前請關閉目標程式。若程式有官方的搬移或重新安裝功能，請優先使用。AppRelo 不修改登錄檔；")
+            Text = Loc.T("搬移前請關閉目標程式。若程式有官方的搬移或重新安裝功能，請優先使用。搬移後可以選擇更新登錄檔中指向原路徑的設定（每一項都要你確認）；")
                  + Loc.T("Windows、ProgramData、使用者資料夾與系統元件會被拒絕。原目錄會改名保留為備份，確認程式正常後再到「紀錄與還原」刪除。"),
         };
         grid.Controls.Add(hint, 0, 4);
@@ -242,7 +249,8 @@ internal sealed partial class MainForm : Form
         history.SelectedIndexChanged += (_, _) => UpdateHistoryButtons();
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        buttons.Controls.AddRange([rollbackButton, deleteBackupButton, deleteTargetButton, recoverButton, upgradeLinkButton, inspectButton, openSourceButton, openTargetButton, refreshButton]);
+        buttons.Controls.AddRange([rollbackButton, deleteBackupButton, deleteTargetButton, recoverButton, upgradeLinkButton, registryUpdateButton, registryRestoreButton, inspectButton, openSourceButton, openTargetButton, refreshButton]);
+        InitRegistryButtons();
 
         rollbackButton.Click += async (_, _) => await RollbackAsync();
         deleteBackupButton.Click += async (_, _) => await DeleteBackupAsync();
@@ -351,6 +359,7 @@ internal sealed partial class MainForm : Form
             source.Clear();
             destination.Clear();
             await OfferDeleteBackupAsync(record);
+            await OfferRegistryUpdateAsync(record);
         }
         catch (OperationCanceledException) { Log(Loc.T("已取消。原目錄沒有任何變動。")); }
         catch (Exception ex) { Log(Loc.T("失敗：") + ex.Message); Warn(Loc.T("搬移失敗"), ex.Message); }
@@ -460,6 +469,7 @@ internal sealed partial class MainForm : Form
             var sink = ProgressSink(); // created on the UI thread so progress is reported back on it
             await Task.Run(() => recovery.Rollback(r, mode, sink, token, report => ConfirmAclProblems(report, Loc.T("還原作業"))), token);
             MessageBox.Show(this, Loc.F("已還原「{0}」。\r\n\r\n新目錄「{1}」仍保留，確認程式正常後可在紀錄中刪除。", r.Source, r.Target), Loc.T("還原完成"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await OfferRegistryRestoreAsync(r);
         }
         catch (OperationCanceledException) { Log(Loc.T("已取消還原，沒有任何變動。")); }
         catch (Exception ex) { Log(Loc.T("還原失敗：") + ex.Message); Warn(Loc.T("還原失敗"), ex.Message); }
@@ -568,7 +578,7 @@ internal sealed partial class MainForm : Form
         bool someReturned = offlineTargets.Except(ids).Any();
         offlineTargets = ids;
         historyPage.Text = ids.Count > 0 ? Loc.T("紀錄與還原") + "  ⚠ " + ids.Count : Loc.T("紀錄與還原");
-        tabs.Invalidate();
+        header.SetTitle(2, historyPage.Text);
         if (ids.Count > 0)
         {
             string where = string.Join(Loc.T("、"), offline.Select(r => RecoveryService.TargetVolumeRoot(r) is { Length: > 0 } && r.Target.Length >= 2 ? r.Target[..2] : r.Target).Distinct().Take(4));
@@ -594,7 +604,7 @@ internal sealed partial class MainForm : Form
                 r.CurrentTarget,
                 r.TotalBytes > 0 ? AppInfo.FormatBytes(r.TotalBytes) : "",
                 backup,
-                r.LastError ?? "",
+                registry.ActiveCount(r.Id) is > 0 and var changed ? Loc.F("登錄檔已更新 {0} 個值", changed) + (r.LastError is { Length: > 0 } ? Loc.T("；") + r.LastError : "") : r.LastError ?? "",
             ]) { Tag = r };
             if (r.Status == OperationStatus.Interrupted) item.ForeColor = Color.Firebrick;
             if (offlineTargets.Contains(r.Id))
@@ -623,6 +633,7 @@ internal sealed partial class MainForm : Form
         openSourceButton.Enabled = r is not null && Directory.Exists(r.Source);
         openTargetButton.Enabled = r is not null && Directory.Exists(r.DiskTarget);
         refreshButton.Enabled = !busy;
+        UpdateRegistryButtons();
     }
 
     private void SetBusy(bool value, bool cancellable = true)
