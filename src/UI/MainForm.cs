@@ -8,6 +8,7 @@ internal sealed partial class MainForm : Form
     private const long SpaceMargin = 256L * 1024 * 1024;
 
     private readonly Journal journal = new();
+    private readonly DriveStrip driveStrip = new();
     private readonly MigrationService migration;
     private readonly RecoveryService recovery;
     private CancellationTokenSource? cts;
@@ -47,8 +48,9 @@ internal sealed partial class MainForm : Form
 
         Text = $"AppRelo {AppInfo.Version} — 應用程式目錄搬移助手";
         Font = new Font("Microsoft JhengHei UI", 9F);
-        Width = 980; Height = 680; MinimumSize = new Size(820, 560);
-        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(820, 600);
+        RestoreWindow();
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch (Exception) { /* keep the default icon */ }
 
         appsPage.Controls.Add(BuildAppsPage());
         movePage.Controls.Add(BuildMovePage());
@@ -61,16 +63,18 @@ internal sealed partial class MainForm : Form
         var logGroup = new GroupBox { Text = "紀錄", Dock = DockStyle.Fill, Padding = new Padding(8) };
         logGroup.Controls.Add(log);
 
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
-        root.Controls.Add(tabs, 0, 0);
-        root.Controls.Add(logGroup, 0, 1);
+        root.Controls.Add(driveStrip, 0, 0);
+        root.Controls.Add(tabs, 0, 1);
+        root.Controls.Add(logGroup, 0, 2);
         Controls.Add(root);
 
         FormClosing += (_, e) =>
         {
-            if (!busy) return;
+            if (!busy) { SaveSettings(); return; }
             e.Cancel = true;
             MessageBox.Show(this, "作業進行中。請先按「取消」或等它完成再關閉。", "AppRelo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };

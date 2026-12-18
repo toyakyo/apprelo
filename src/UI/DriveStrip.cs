@@ -1,0 +1,221 @@
+using System.Drawing.Drawing2D;
+using AppRelo.Core;
+
+namespace AppRelo.UI;
+
+internal sealed record DriveSnapshot(string Name, string Label, string Format, long Total, long Free)
+{
+    public long Used => Total - Free;
+    public double FreeRatio => Total > 0 ? (double)Free / Total : 0;
+
+    /// <summary>Free space below 10% is red, below 20% amber, otherwise green. Moving a program off a full drive turns it green again.</summary>
+    public DriveLevel Level => FreeRatio < DriveThresholds.Critical ? DriveLevel.Critical
+        : FreeRatio < DriveThresholds.Warning ? DriveLevel.Warning : DriveLevel.Healthy;
+}
+
+internal enum DriveLevel { Healthy, Warning, Critical }
+
+internal static class DriveThresholds
+{
+    public const double Critical = 0.10;
+    public const double Warning = 0.20;
+}
+
+/// <summary>A row of drive cards (one hard-disk icon and capacity bar per drive) that refreshes itself every two seconds.</summary>
+internal sealed class DriveStrip : FlowLayoutPanel
+{
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 2000 };
+    private readonly List<DriveCard> cards = [];
+    private bool refreshing;
+
+    public DriveStrip()
+    {
+        Dock = DockStyle.Fill;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        WrapContents = true;
+        FlowDirection = FlowDirection.LeftToRight;
+        Margin = new Padding(0, 0, 0, 4);
+        DoubleBuffered = true;
+        timer.Tick += async (_, _) => await RefreshAsync();
+        HandleCreated += async (_, _) => { await RefreshAsync(); timer.Start(); };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) timer.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (refreshing || IsDisposed) return;
+        refreshing = true;
+        try
+        {
+            var snapshot = await Task.Run(Collect);
+            if (!IsDisposed) Apply(snapshot);
+        }
+        catch (Exception) { /* keep showing the last values */ }
+        finally { refreshing = false; }
+    }
+
+    private static List<DriveSnapshot> Collect()
+    {
+        var list = new List<DriveSnapshot>();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+            try
+            {
+                if (!drive.IsReady) continue;
+                list.Add(new DriveSnapshot(drive.Name.TrimEnd('\\'), drive.VolumeLabel, drive.DriveFormat, drive.TotalSize, drive.AvailableFreeSpace));
+            }
+            catch (Exception) { /* a drive that disappears while reading is simply skipped */ }
+        }
+        return list;
+    }
+
+    private void Apply(List<DriveSnapshot> snapshot)
+    {
+        bool sameDrives = snapshot.Count == cards.Count && snapshot.Select(s => s.Name).SequenceEqual(cards.Select(c => c.Snapshot.Name));
+        if (!sameDrives)
+        {
+            SuspendLayout();
+            foreach (var old in cards) { Controls.Remove(old); old.Dispose(); }
+            cards.Clear();
+            foreach (var s in snapshot)
+            {
+                var card = new DriveCard(s);
+                cards.Add(card);
+                Controls.Add(card);
+            }
+            ResumeLayout(true);
+            return;
+        }
+        for (int i = 0; i < cards.Count; i++) cards[i].SetSnapshot(snapshot[i]);
+    }
+}
+
+/// <summary>One drive: a small hard-disk icon, its letter and label, a capacity bar and a short text.</summary>
+internal sealed class DriveCard : Control
+{
+    private static readonly Color Green = Color.FromArgb(46, 160, 82);
+    private static readonly Color Amber = Color.FromArgb(230, 160, 0);
+    private static readonly Color Red = Color.FromArgb(211, 47, 47);
+
+    private readonly ToolTip tip = new();
+
+    public DriveSnapshot Snapshot { get; private set; }
+
+    public DriveCard(DriveSnapshot snapshot)
+    {
+        Snapshot = snapshot;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Size = new Size(240, 62);
+        Margin = new Padding(0, 0, 8, 6);
+        SetTip();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) tip.Dispose();
+        base.Dispose(disposing);
+    }
+
+    public void SetSnapshot(DriveSnapshot next)
+    {
+        if (next == Snapshot) return;
+        Snapshot = next;
+        SetTip();
+        Invalidate();
+    }
+
+    private void SetTip()
+    {
+        var s = Snapshot;
+        tip.SetToolTip(this, $"{s.Name} {s.Label}\r\n{s.Format}\r\n已使用 {AppInfo.FormatBytes(s.Used)}\r\n剩餘 {AppInfo.FormatBytes(s.Free)}（{s.FreeRatio:P0}）\r\n總容量 {AppInfo.FormatBytes(s.Total)}");
+    }
+
+    public static Color LevelColor(DriveLevel level) => level switch
+    {
+        DriveLevel.Critical => Red,
+        DriveLevel.Warning => Amber,
+        _ => Green,
+    };
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var s = Snapshot;
+        var level = LevelColor(s.Level);
+
+        var card = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (var path = Rounded(card, 8))
+        using (var fill = new SolidBrush(SystemColors.ControlLightLight))
+        using (var border = new Pen(Color.FromArgb(200, 200, 205)))
+        {
+            g.FillPath(fill, path);
+            g.DrawPath(border, path);
+        }
+
+        // hard-disk icon: grey body, a slot line and a status light in the drive's colour
+        float iconW = Height * 0.62f, iconH = Height * 0.42f;
+        float ix = 10, iy = (Height - iconH) / 2;
+        var body = new RectangleF(ix, iy, iconW, iconH);
+        using (var bodyPath = Rounded(Rectangle.Round(body), 5))
+        using (var bodyBrush = new LinearGradientBrush(body, Color.FromArgb(235, 238, 242), Color.FromArgb(150, 158, 170), 90f))
+        using (var bodyPen = new Pen(Color.FromArgb(105, 112, 124), 1.2f))
+        {
+            g.FillPath(bodyBrush, bodyPath);
+            g.DrawPath(bodyPen, bodyPath);
+            g.DrawLine(bodyPen, ix + 5, iy + iconH * 0.45f, ix + iconW - 5, iy + iconH * 0.45f);
+        }
+        using (var led = new SolidBrush(level))
+            g.FillEllipse(led, ix + iconW - 13, iy + iconH - 11, 7, 7);
+
+        float tx = ix + iconW + 10;
+        float tw = Width - tx - 8;
+        var boldFont = new Font(Font, FontStyle.Bold);
+        var smallFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.Size - 0.5f));
+        try
+        {
+            string title = s.Label.Length > 0 ? $"{s.Name}  {s.Label}" : s.Name;
+            TextRenderer.DrawText(g, title, boldFont, new Rectangle((int)tx, 6, (int)tw, 18), ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+
+            // capacity bar: filled part is the used space
+            var bar = new Rectangle((int)tx, 27, (int)tw, 9);
+            using (var track = Rounded(bar, 4))
+            using (var trackBrush = new SolidBrush(Color.FromArgb(222, 225, 230)))
+                g.FillPath(trackBrush, track);
+            int usedWidth = s.Total > 0 ? (int)Math.Round(bar.Width * (double)s.Used / s.Total) : 0;
+            if (usedWidth > 0)
+            {
+                var filled = new Rectangle(bar.X, bar.Y, Math.Max(usedWidth, 8), bar.Height);
+                using var fillPath = Rounded(filled, 4);
+                using var fillBrush = new SolidBrush(level);
+                g.FillPath(fillBrush, fillPath);
+            }
+
+            string text = $"剩餘 {AppInfo.FormatBytes(s.Free)} / {AppInfo.FormatBytes(s.Total)}";
+            TextRenderer.DrawText(g, text, smallFont, new Rectangle((int)tx, 40, (int)tw, 16),
+                s.Level == DriveLevel.Critical ? Red : SystemColors.GrayText,
+                TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+        }
+        finally { boldFont.Dispose(); smallFont.Dispose(); }
+    }
+
+    private static GraphicsPath Rounded(Rectangle r, int radius)
+    {
+        var path = new GraphicsPath();
+        int d = Math.Max(1, radius * 2);
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}

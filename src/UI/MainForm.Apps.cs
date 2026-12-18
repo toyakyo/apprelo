@@ -45,7 +45,11 @@ internal sealed partial class MainForm
         appsList.Columns.Add(appColumnNames[6], 110);
 
         appView.Items.AddRange(["詳細清單", "大圖示"]);
-        appView.SelectedIndex = 0;
+        appView.SelectedIndex = Math.Clamp(settings.AppView, 0, 1);
+        appsList.View = appView.SelectedIndex == 0 ? View.Details : View.LargeIcon;
+        onlyMovable.Checked = settings.OnlyMovable;
+        appSortColumn = Math.Clamp(settings.AppSortColumn, 0, appColumnNames.Length - 1);
+        appSortAscending = settings.AppSortAscending;
         appView.SelectedIndexChanged += (_, _) => appsList.View = appView.SelectedIndex == 0 ? View.Details : View.LargeIcon;
         appSearch.TextChanged += (_, _) => FillApps();
         onlyMovable.CheckedChanged += (_, _) => FillApps();

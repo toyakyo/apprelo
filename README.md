@@ -6,6 +6,8 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 
 ## What 0.2 does
 
+**Drive bar** (above the tabs): one card per local drive with a capacity bar and free/total size, refreshed every two seconds; red below 10% free, amber below 20%, green otherwise. Window size/position, the movable-only filter and the program list's sort order are remembered in `%ProgramData%\AppRelo\settings.json`.
+
 **Installed programs** (`已安裝程式` tab, opens first)
 
 - Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter.
