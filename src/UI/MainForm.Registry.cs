@@ -9,7 +9,40 @@ internal sealed partial class MainForm
     private readonly Button registryUpdateButton = new() { Text = Loc.T("更新登錄檔…"), AutoSize = true };
     private readonly Button registryRestoreButton = new() { Text = Loc.T("還原登錄檔"), AutoSize = true };
 
+    private readonly Button siblingsButton = new() { Text = Loc.T("檢查新版本資料夾"), AutoSize = true };
+
     private void InitRegistryButtons()
+    {
+        siblingsButton.Click += (_, _) => ShowSiblingFolders();
+        InitRegistryClicks();
+    }
+
+    /// <summary>Lists version folders next to the moved one that were created on the original drive afterwards.</summary>
+    private void ShowSiblingFolders()
+    {
+        if (Selected is not { Status: OperationStatus.Completed } r) return;
+        var siblings = SiblingVersions.Find(r.Source);
+        if (siblings.Count == 0)
+        {
+            MessageBox.Show(this, Loc.T("原磁碟上沒有發現同一個產品的其他版本資料夾。"), Loc.T("檢查新版本資料夾"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dialog = new SiblingFoldersDialog(r, siblings);
+        if (dialog.ShowDialog(this) == DialogResult.OK && dialog.Selected is { } chosen && !busy)
+            PrepareMove(chosen.Path, chosen.Name);
+    }
+
+    /// <summary>At start-up: tells (in the log) which completed moves have new version folders left on the original drive.</summary>
+    private async Task ScanSiblingVersionsAsync()
+    {
+        var records = journal.Operations.Where(o => o.Status == OperationStatus.Completed).ToList();
+        if (records.Count == 0) return;
+        var found = await Task.Run(() => records.Select(r => (r, count: SiblingVersions.Find(r.Source).Count)).Where(x => x.count > 0).ToList());
+        foreach (var (r, count) in found)
+            Log(Loc.F("「{0}」搬移後，原磁碟上還有 {1} 個同產品的其他版本資料夾。可在「紀錄與還原」選取它，按「檢查新版本資料夾」。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source), count));
+    }
+
+    private void InitRegistryClicks()
     {
         registryUpdateButton.Click += async (_, _) => await UpdateRegistryFromHistoryAsync();
         registryRestoreButton.Click += async (_, _) => await RestoreRegistryFromHistoryAsync();
@@ -19,6 +52,7 @@ internal sealed partial class MainForm
     {
         var r = Selected;
         bool idle = !busy && journalReady && r is not null;
+        siblingsButton.Enabled = idle && r!.Status == OperationStatus.Completed;
         registryUpdateButton.Enabled = idle && r!.Status == OperationStatus.Completed;
         registryRestoreButton.Enabled = idle && registry.ActiveCount(r!.Id) > 0;
     }

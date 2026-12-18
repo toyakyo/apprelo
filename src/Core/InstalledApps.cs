@@ -135,6 +135,12 @@ internal static class InstalledApps
             app.Blocked = Loc.F("已搬移到「{0}」。要搬回請到「紀錄與還原」。", moved.Target);
             return;
         }
+        if (operations.FirstOrDefault(o => o.Status == OperationStatus.Completed && LinkPaths.IsUnder(full, o.Source) && !LinkPaths.SamePath(o.Source, full)) is { } parentMoved)
+        {
+            app.MovedBy = parentMoved;
+            app.Blocked = Loc.F("它的上層資料夾已搬移到「{0}」。要搬回請到「紀錄與還原」。", parentMoved.Target);
+            return;
+        }
         try
         {
             if (!Directory.Exists(full)) { app.Blocked = Loc.T("安裝資料夾不存在（程式可能已移除）。"); return; }

@@ -293,23 +293,52 @@ internal sealed partial class MainForm
         return leaf.Length > 0 ? leaf : r.Source;
     }
 
+    /// <summary>Yes = move the parent folder, No = move only this version folder, Cancel = stop.</summary>
+    private DialogResult AskParentFolder(InstalledApp app, ParentSuggestion s)
+    {
+        string text = Loc.F("「{0}」安裝在版本號資料夾：\r\n{1}\r\n\r\n", app.Name, app.Location)
+            + Loc.T("更新程式通常會在旁邊建立新版本的資料夾。連結只涵蓋被搬的那一個資料夾，所以只搬這一個版本，新版本仍會裝回原本的磁碟。\r\n\r\n")
+            + Loc.F("建議改搬上層資料夾，之後各版本都會跟著放到新磁碟：\r\n{0}\r\n", s.Parent);
+        if (s.OtherApps.Count > 0) text += Loc.F("\r\n會一起搬移的其他程式：{0}\r\n", string.Join(Loc.T("、"), s.OtherApps));
+        if (s.UnlistedFolders.Count > 0)
+            text += Loc.F("\r\n⚠ 上層裡還有不在已安裝程式清單中的資料夾：{0}\r\n請確認它們可以一起搬移。\r\n", string.Join(Loc.T("、"), s.UnlistedFolders));
+        text += Loc.T("\r\n是：改搬上層資料夾（建議）\r\n否：只搬這個版本資料夾\r\n取消：不搬移");
+        return MessageBox.Show(this, text, Loc.T("要搬上層資料夾嗎？"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+    }
+
     private void StartMoveSelectedApp()
     {
         if (busy || !journalReady || SelectedApp is not { } app) return;
         if (app.Blocked is not null) { Warn(Loc.T("無法搬移"), $"{app.Name}\r\n\r\n{app.Blocked}"); return; }
-        if (app.Note is not null && !ConfirmDanger(Loc.F("{0}\r\n{1}\r\n\r\n{2}\r\n\r\n要繼續選擇目的地嗎？", app.Name, app.Location, app.Note))) return;
+        string location = app.Location;
+        bool parentChosen = false;
+        if (ParentFolderAdvisor.Suggest(app, allApps) is { } suggestion)
+        {
+            switch (AskParentFolder(app, suggestion))
+            {
+                case DialogResult.Yes: location = suggestion.Parent; parentChosen = true; break;
+                case DialogResult.Cancel: return;
+            }
+        }
+        if (!parentChosen && app.Note is not null && !ConfirmDanger(Loc.F("{0}\r\n{1}\r\n\r\n{2}\r\n\r\n要繼續選擇目的地嗎？", app.Name, app.Location, app.Note))) return;
 
-        source.Text = app.Location;
-        chosenAppName = app.Name;
-        chosenAppLocation = app.Location;
+        PrepareMove(location, app.Name);
+    }
+
+    /// <summary>Fills the Move tab for a folder and, when possible, proposes the matching destination.</summary>
+    private void PrepareMove(string location, string name)
+    {
+        source.Text = location;
+        chosenAppName = name;
+        chosenAppLocation = location;
         destination.Clear();
         tabs.SelectedTab = movePage;
-        Log(Loc.F("已選擇「{0}」：{1}", app.Name, app.Location));
-        var plan = DestinationPlanner.Plan(app.Location, DestinationPlanner.EligibleRoots());
+        Log(Loc.F("已選擇「{0}」：{1}", name, location));
+        var plan = DestinationPlanner.Plan(location, DestinationPlanner.EligibleRoots());
         if (plan.Destination is not null)
         {
             destination.Text = plan.Destination;
-            Log(Loc.F("已依原本的位置自動對應目的地：{0} → {1}", app.Location, plan.Destination));
+            Log(Loc.F("已依原本的位置自動對應目的地：{0} → {1}", location, plan.Destination));
             Log(Loc.T("請確認新目錄並關閉程式，然後按「開始搬移」。"));
             migrateButton.Focus();
             return;

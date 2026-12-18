@@ -94,7 +94,7 @@ internal sealed partial class MainForm : Form
         };
         StyleButtons();
         ButtonStyle.NeutralAll(this);
-        Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); await CheckForUpdateOnStartAsync(); };
+        Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); _ = ScanSiblingVersionsAsync(); await CheckForUpdateOnStartAsync(); };
     }
 
     // ------------------------------------------------------------------ colours
@@ -261,7 +261,7 @@ internal sealed partial class MainForm : Form
         history.SelectedIndexChanged += (_, _) => UpdateHistoryButtons();
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        buttons.Controls.AddRange([rollbackButton, deleteBackupButton, deleteTargetButton, recoverButton, upgradeLinkButton, registryUpdateButton, registryRestoreButton, inspectButton, openSourceButton, openTargetButton, refreshButton]);
+        buttons.Controls.AddRange([rollbackButton, deleteBackupButton, deleteTargetButton, recoverButton, upgradeLinkButton, registryUpdateButton, registryRestoreButton, siblingsButton, inspectButton, openSourceButton, openTargetButton, refreshButton]);
         InitRegistryButtons();
 
         rollbackButton.Click += async (_, _) => await RollbackAsync();

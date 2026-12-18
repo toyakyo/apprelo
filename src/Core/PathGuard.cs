@@ -19,6 +19,11 @@ internal static class PathGuard
         @"^(?:v)?\d+(?:\.\d+){1,4}(?:[-+][0-9A-Za-z][0-9A-Za-z.-]*)?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>A name that ends in a version: "IntelliJ IDEA 2025.3.3", "Python-3.12", "Studio 2024".</summary>
+    private static readonly Regex VersionSuffixName = new(
+        @"[\s_-]v?(?:\d+(?:\.\d+){1,4}|(?:19|20)\d{2})$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>Returns a warning when a selected install path appears to be a version-specific directory.</summary>
     public static string? VersionedFolderWarning(string path, string? displayVersion = null)
     {
@@ -27,7 +32,7 @@ internal static class PathGuard
         bool matchesDisplayVersion = version.Length > 0
             && (leaf.Equals(version, StringComparison.OrdinalIgnoreCase)
                 || leaf.Equals("v" + version.TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase));
-        if (!matchesDisplayVersion && !VersionDirectoryName.IsMatch(leaf)) return null;
+        if (!matchesDisplayVersion && !VersionDirectoryName.IsMatch(leaf) && !VersionSuffixName.IsMatch(leaf)) return null;
 
         return Loc.F("路徑最後一層「{0}」看起來是版本號資料夾。若更新程式在產品父資料夾建立新版本目錄，這個連結只涵蓋目前版本，新版本仍可能寫入原磁碟。請先確認更新程式支援此安裝方式；若要改搬父資料夾，請確認裡面沒有其他程式或共用元件。建議優先使用軟體原廠提供的搬移或更新方式。", leaf);
     }

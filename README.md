@@ -14,7 +14,7 @@ The window has four tabs (Installed programs, Move, History and recovery, Update
 
 - Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter. The toolbar has icon buttons (with tooltips) for refreshing the list, moving the selected program and **repairing icons**: programs whose icon is missing or only a generic Windows one (for example MSI programs that point at `msiexec.exe`) are searched again in their folder, one folder deeper, App Paths and the uninstaller.
 - Double-click a program (or select it and press `搬移這個程式…`), choose the parent folder on the other drive, and the `搬移` tab is filled in. The move still starts only from `開始搬移`, with every check below.
-- Install paths whose final folder looks like a product version are flagged before continuing. Updates may create a new sibling version folder on the original volume; AppRelo only links the folder moved. Moving a stable product parent may cover future versions, but confirm it contains no other programs or shared components.
+- Install paths whose final folder is, or ends in, a version (`2025.3.3`, `IntelliJ IDEA 2025.3.3`, `CUDA\v12.0`) are flagged. When the parent folder holds only that publisher's programs (never a standard `Program Files`, never another program's folder), AppRelo proposes moving the parent instead, so later versions created next to it also land on the new drive; other programs that would move along and folders not in the installed list are shown first. You can still move just the one folder. Updates may create a new sibling version folder on the original volume; AppRelo only links the folder moved. Moving a stable product parent may cover future versions, but confirm it contains no other programs or shared components.
 - Programs without a recorded install folder, with a missing folder, in protected locations or already moved by AppRelo are shown but cannot be picked. When the folder is guessed from the uninstaller's location, or other programs share or contain it, AppRelo says so before you continue.
 - Because AppRelo runs elevated, "current user" means the account that approved the elevation prompt.
 
@@ -39,6 +39,7 @@ The window has four tabs (Installed programs, Move, History and recovery, Update
 - **Upgrade link** turns a link made by an older version (drive-letter based) into a volume link. Only the link is replaced.
 - Each record starts with the program's name (kept from the Installed programs tab; older records use the matching installed program or the folder name).
 - **Update registry…** / **Restore registry** for the selected move (see "Registry paths").
+- **Check for new version folders**: after a version-named folder was moved, an updater may create the next version beside it on the original drive. At start-up AppRelo notes in the log which completed moves have such folders left (real folders of the same product name, not links); the button lists them and can open one in Explorer or prepare its move on the Move tab. Nothing is moved automatically.
 - **Check link**, open either folder in Explorer.
 
 Deletions only ever remove links as links and never follow them. A log of each day's actions is written to `%ProgramData%\AppRelo\logs`.
@@ -55,6 +56,8 @@ Some programs store their absolute install path in the registry. After a move Ap
 - It is never a broad text replacement: only the whole path is replaced, at path boundaries (so `C:\Program Files\App` does not match `App2` or `App Suite`). `%ProgramFiles%`-style, 8.3 short, forward-slash and `\??\` spellings are recognised.
 - Uninstall information, App Paths, startup entries and file associations are ticked by default; services and other settings are not. Windows Installer data is never scanned.
 - Before anything is written the old content is saved as a `.reg` file (`%ProgramData%\AppRelo\registry\<id>-before.reg`, double-click to import) and in a JSON record. A value changed since the scan is skipped; if a write fails the values already written are put back. **Restore registry** (and the question after a rollback) puts back only values that still hold the new text.
+
+`HKCU` is the hive of the account AppRelo runs as; the review window names it, and warns when the account signed in at the desktop is a different one (that account's own `HKCU` settings are not searched or updated).
 
 Since the original path stays as a link, most programs keep working without this step; it is for settings that should point straight at the new location.
 

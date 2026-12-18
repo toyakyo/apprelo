@@ -83,6 +83,11 @@ internal sealed class RegistryReviewDialog : Form
         top.Controls.Add(Paragraph(Loc.T("套用前請先關閉這個程式。AppRelo 會先把原本的內容存成 .reg 備份，之後可在「紀錄與還原」按「還原登錄檔」復原。"), width, bold: false));
         if (scan.BinaryValues > 0)
             top.Controls.Add(Paragraph(Loc.F("另外有 {0} 個二進位值也含有原路徑，AppRelo 不會修改這類值。", scan.BinaryValues), width, bold: false, gray: true));
+        string account = AccountInfo.Process(), desktop = AccountInfo.ConsoleUser();
+        if (account.Length > 0)
+            top.Controls.Add(Paragraph(Loc.F("「HKCU」的設定來自目前執行 AppRelo 的帳戶：{0}", account), width, bold: false, gray: true));
+        if (AccountInfo.Differ(account, desktop))
+            top.Controls.Add(Paragraph(Loc.F("⚠ 目前登入桌面的帳戶是 {0}，和上面的帳戶不同。{0} 自己的 HKCU 設定不會被搜尋，也不會被更新。", desktop), width, bold: true, color: Color.FromArgb(194, 94, 0)));
         if (scan.Unreadable > 0)
             top.Controls.Add(Paragraph(Loc.F("有 {0} 處因權限或讀取問題被略過。", scan.Unreadable), width, bold: false, gray: true));
 
@@ -119,8 +124,8 @@ internal sealed class RegistryReviewDialog : Form
         UpdateCounter();
     }
 
-    private static Label Paragraph(string text, int width, bool bold, bool gray = false)
-        => new() { Text = text, AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, 0, 0, 6), ForeColor = gray ? SystemColors.GrayText : SystemColors.ControlText };
+    private static Label Paragraph(string text, int width, bool bold, bool gray = false, Color? color = null)
+        => new() { Text = text, AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, 0, 0, 6), ForeColor = color ?? (gray ? SystemColors.GrayText : SystemColors.ControlText) };
 
     private void BuildItems(List<RegistryChange> changes)
     {
