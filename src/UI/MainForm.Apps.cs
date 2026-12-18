@@ -293,15 +293,17 @@ internal sealed partial class MainForm
         return leaf.Length > 0 ? leaf : r.Source;
     }
 
+    private static string More(int n) => n > 0 ? Loc.F("（另有 {0} 項未列出）", n) : "";
+
     /// <summary>Yes = move the parent folder, No = move only this version folder, Cancel = stop.</summary>
     private DialogResult AskParentFolder(InstalledApp app, ParentSuggestion s)
     {
         string text = Loc.F("「{0}」安裝在版本號資料夾：\r\n{1}\r\n\r\n", app.Name, app.Location)
             + Loc.T("更新程式通常會在旁邊建立新版本的資料夾。連結只涵蓋被搬的那一個資料夾，所以只搬這一個版本，新版本仍會裝回原本的磁碟。\r\n\r\n")
             + Loc.F("建議改搬上層資料夾，之後各版本都會跟著放到新磁碟：\r\n{0}\r\n", s.Parent);
-        if (s.OtherApps.Count > 0) text += Loc.F("\r\n會一起搬移的其他程式：{0}\r\n", string.Join(Loc.T("、"), s.OtherApps));
+        if (s.OtherApps.Count > 0) text += Loc.F("\r\n會一起搬移的其他程式：{0}\r\n", string.Join(Loc.T("、"), s.OtherApps) + More(s.OtherAppsMore));
         if (s.UnlistedFolders.Count > 0)
-            text += Loc.F("\r\n⚠ 上層裡還有不在已安裝程式清單中的資料夾或檔案：{0}\r\n請確認它們可以一起搬移。\r\n", string.Join(Loc.T("、"), s.UnlistedFolders));
+            text += Loc.F("\r\n⚠ 上層裡還有不在已安裝程式清單中的資料夾或檔案：{0}\r\n請確認它們可以一起搬移。\r\n", string.Join(Loc.T("、"), s.UnlistedFolders) + More(s.UnlistedMore));
         text += Loc.T("\r\n是：改搬上層資料夾（建議）\r\n否：只搬這個版本資料夾\r\n取消：不搬移");
         return MessageBox.Show(this, text, Loc.T("要搬上層資料夾嗎？"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
     }

@@ -1,7 +1,7 @@
 namespace AppRelo.Core;
 
 /// <summary>What moving the parent of a version-named folder would also take along.</summary>
-internal sealed record ParentSuggestion(string Parent, IReadOnlyList<string> OtherApps, IReadOnlyList<string> UnlistedFolders);
+internal sealed record ParentSuggestion(string Parent, IReadOnlyList<string> OtherApps, IReadOnlyList<string> UnlistedFolders, int OtherAppsMore = 0, int UnlistedMore = 0);
 
 /// <summary>
 /// A program installed in a version-named folder (<c>...\IntelliJ IDEA 2025.3.3</c>, <c>...\CUDA\v12.0</c>) is usually updated by
@@ -51,7 +51,9 @@ internal static class ParentFolderAdvisor
         }
         catch (Exception) { return null; }
 
-        return new ParentSuggestion(parent, inside.Select(o => o.Name).Distinct().Take(MaxListed).ToList(), unlisted.Take(MaxListed).ToList());
+        var otherNames = inside.Select(o => o.Name).Distinct().ToList();
+        return new ParentSuggestion(parent, otherNames.Take(MaxListed).ToList(), unlisted.Take(MaxListed).ToList(),
+            Math.Max(0, otherNames.Count - MaxListed), Math.Max(0, unlisted.Count - MaxListed));
     }
 
     /// <summary>Same non-empty publisher, ignoring case, spacing and company suffixes such as "JetBrains s.r.o." vs "JetBrains". Whole names only, no substring match.</summary>

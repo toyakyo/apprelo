@@ -29,7 +29,7 @@ internal sealed partial class MainForm
                 Loc.T("檢查新版本資料夾"), MessageBoxButtons.OK, scan.Complete ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             return;
         }
-        using var dialog = new SiblingFoldersDialog(r, siblings);
+        using var dialog = new SiblingFoldersDialog(r, siblings, scan.Complete);
         if (dialog.ShowDialog(this) == DialogResult.OK && dialog.Selected is { } chosen && !busy)
             PrepareMove(chosen.Path, chosen.Name);
     }
@@ -44,7 +44,7 @@ internal sealed partial class MainForm
             if (count == 0)
                 Log(Loc.F("「{0}」搬移後，無法完整檢查原磁碟上是否有其他版本資料夾。可在「紀錄與還原」選取它，按「檢查新版本資料夾」重試。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source)));
             else
-                Log(Loc.F("「{0}」搬移後，原磁碟上還有 {1} 個同產品的其他版本資料夾。可在「紀錄與還原」選取它，按「檢查新版本資料夾」。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source), count));
+                Log(Loc.F("「{0}」搬移後，原磁碟上還有 {1} 個同產品的其他版本資料夾{2}。可在「紀錄與還原」選取它，按「檢查新版本資料夾」。", r.AppName.Length > 0 ? r.AppName : Path.GetFileName(r.Source), count, complete ? "" : Loc.T("（檢查沒有完整完成，可能還有更多）")));
     }
 
     private void InitRegistryClicks()

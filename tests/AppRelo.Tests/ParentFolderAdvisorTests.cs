@@ -95,6 +95,18 @@ public sealed class ParentFolderAdvisorTests : IDisposable
         Assert.Equal(["shared.ini"], s!.UnlistedFolders);
     }
 
+    [Fact]
+    public void More_than_the_listed_maximum_is_counted_not_hidden()
+    {
+        var app = App("Tool 2.0.1", "Vendor", @"Vendor\Tool 2.0.1");
+        for (int i = 0; i < 11; i++) sandbox.Dir($@"Vendor\Data{i}");
+
+        var s = ParentFolderAdvisor.Suggest(app, [app]);
+
+        Assert.Equal(8, s!.UnlistedFolders.Count);
+        Assert.Equal(3, s.UnlistedMore);
+    }
+
     [Theory]
     [InlineData("JetBrains s.r.o.", "JetBrains", true)]
     [InlineData("Adobe Inc.", "ADOBE", true)]
