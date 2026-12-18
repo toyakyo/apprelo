@@ -2,7 +2,7 @@
 
 AppRelo is a Windows desktop tool for relocating a selected application directory to another NTFS volume while keeping the original path available through a junction or directory symbolic link.
 
-> **Early release.** Installer integration is not implemented. Registry updates are optional, reviewed item by item and can be undone; see "Registry paths" below. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
+> **Before you move something.** Registry updates are optional, reviewed item by item and can be undone; see "Registry paths" below. Use the application's vendor-supported move or reinstall workflow whenever available. AppRelo refuses Windows, ProgramData, user profile, Windows component and Store (WindowsApps) directories.
 
 ## What it does
 
