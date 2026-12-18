@@ -107,7 +107,7 @@ internal static class PathGuard
     {
         var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!);
         why = !drive.IsReady ? Loc.T("磁碟尚未就緒。")
-            : drive.DriveType != DriveType.Fixed ? Loc.T("必須是本機固定磁碟（不支援網路磁碟、光碟或隨身碟）。")
+            : !DriveRules.CanHostPrograms(drive.DriveType) ? Loc.T("必須是本機固定磁碟（不支援網路磁碟、光碟或隨身碟）。")
             : !drive.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase) ? Loc.F("必須是 NTFS（目前是 {0}）。", drive.DriveFormat)
             : null;
         return why is null;

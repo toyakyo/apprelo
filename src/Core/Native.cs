@@ -95,6 +95,31 @@ internal static class Native
         return (data.dwFileAttributes & FileAttributes.ReparsePoint) != 0 ? data.dwReserved0 : 0;
     }
 
+    // ---------------------------------------------------------------- drive bus type
+
+    private const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400;
+
+    /// <summary>
+    /// The storage bus a drive sits on (STORAGE_BUS_TYPE: 7 = USB, 4 = IEEE 1394, 0xC = SD, 0xD = MMC, 0xB = SATA, 0x11 = NVMe …),
+    /// or null when it cannot be read. Windows reports many USB hard disks as "fixed", so the drive type alone does not show them.
+    /// </summary>
+    public static uint? GetBusType(string drive)
+    {
+        string letter = drive.TrimEnd('\\');
+        if (letter.Length != 2 || letter[1] != ':') return null;
+        using var handle = CreateFile(@"\\.\" + letter, 0, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+        if (handle.IsInvalid) return null;
+        var query = new byte[12]; // STORAGE_PROPERTY_QUERY: PropertyId = StorageDeviceProperty (0), QueryType = PropertyStandardQuery (0)
+        IntPtr buffer = Marshal.AllocHGlobal(1024);
+        try
+        {
+            if (!DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, query, query.Length, buffer, 1024, out int returned, IntPtr.Zero) || returned < 32)
+                return null;
+            return (uint)Marshal.ReadInt32(buffer, 28); // STORAGE_DEVICE_DESCRIPTOR.BusType
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     // ---------------------------------------------------------------- junction creation
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]

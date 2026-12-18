@@ -3,14 +3,17 @@ using AppRelo.Core;
 
 namespace AppRelo.UI;
 
-internal sealed record DriveSnapshot(string Name, string Label, string Format, long Total, long Free, bool ProgramFolders = false)
+internal sealed record DriveSnapshot(string Name, string Label, string Format, long Total, long Free, bool ProgramFolders = false, DriveType Type = DriveType.Fixed, bool Ready = true, bool External = false)
 {
+    /// <summary>CD-ROM and removable drives are listed so no drive seems to be missing, but they cannot be a move destination.</summary>
+    public bool CanHost => DriveRules.CanHostPrograms(Type);
+
     public long Used => Total - Free;
     public double FreeRatio => Total > 0 ? (double)Free / Total : 0;
 
     /// <summary>Free space below 10% is red, below 20% amber, otherwise green. Moving a program off a full drive turns it green again.</summary>
-    public DriveLevel Level => FreeRatio < DriveThresholds.Critical ? DriveLevel.Critical
-        : FreeRatio < DriveThresholds.Warning ? DriveLevel.Warning : DriveLevel.Healthy;
+    public DriveLevel Level => !CanHost ? DriveLevel.Warning : FreeRatio < DriveThresholds.Critical ? DriveLevel.Critical
+        : FreeRatio < DriveThresholds.Warning || External ? DriveLevel.Warning : DriveLevel.Healthy;
 }
 
 internal enum DriveLevel { Healthy, Warning, Critical }
@@ -28,6 +31,12 @@ internal sealed class DriveStrip : FlowLayoutPanel
     private readonly List<DriveCard> cards = [];
     private bool refreshing;
 
+    /// <summary>False stops the timer and the first read, so a caller (or a test) can supply its own drives through Apply.</summary>
+    public bool AutoRefresh { get; set; } = true;
+
+    /// <summary>Raised on the UI thread when the set of drives changes (and after the first read), e.g. a USB disk is plugged or unplugged.</summary>
+    public event Action? DrivesChanged;
+
     /// <summary>Raised when the user presses the one-click button on a drive card.</summary>
     public event Action<DriveSnapshot>? CreateProgramFoldersRequested;
 
@@ -43,8 +52,8 @@ internal sealed class DriveStrip : FlowLayoutPanel
         FlowDirection = FlowDirection.LeftToRight;
         Margin = new Padding(0, 0, 0, 4);
         DoubleBuffered = true;
-        timer.Tick += async (_, _) => await RefreshAsync();
-        HandleCreated += async (_, _) => { await RefreshAsync(); timer.Start(); };
+        timer.Tick += async (_, _) => { if (AutoRefresh) await RefreshAsync(); };
+        HandleCreated += async (_, _) => { if (!AutoRefresh) return; await RefreshAsync(); timer.Start(); };
     }
 
     protected override void Dispose(bool disposing)
@@ -71,19 +80,25 @@ internal sealed class DriveStrip : FlowLayoutPanel
         var list = new List<DriveSnapshot>();
         foreach (var drive in DriveInfo.GetDrives())
         {
-            if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+            if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.CDRom)) continue;
             try
             {
-                if (!drive.IsReady) continue;
+                if (!drive.IsReady)
+                {
+                    // An empty optical drive is still listed; an empty card reader is not.
+                    if (drive.DriveType == DriveType.CDRom) list.Add(new DriveSnapshot(drive.Name.TrimEnd('\\'), "", "", 0, 0, false, DriveType.CDRom, false));
+                    continue;
+                }
                 list.Add(new DriveSnapshot(drive.Name.TrimEnd('\\'), drive.VolumeLabel, drive.DriveFormat, drive.TotalSize, drive.AvailableFreeSpace,
-                    !Core.ProgramFolders.IsSystemDrive(drive.Name) && Core.ProgramFolders.AllExist(drive.Name)));
+                    !Core.ProgramFolders.IsSystemDrive(drive.Name) && Core.ProgramFolders.AllExist(drive.Name), drive.DriveType, true,
+                    drive.DriveType == DriveType.Fixed && !Core.ProgramFolders.IsSystemDrive(drive.Name) && DriveRules.IsExternal(drive.Name)));
             }
             catch (Exception) { /* a drive that disappears while reading is simply skipped */ }
         }
         return list;
     }
 
-    private void Apply(List<DriveSnapshot> snapshot)
+    internal void Apply(List<DriveSnapshot> snapshot)
     {
         bool sameDrives = snapshot.Count == cards.Count && snapshot.Select(s => s.Name).SequenceEqual(cards.Select(c => c.Snapshot.Name));
         if (!sameDrives)
@@ -99,9 +114,57 @@ internal sealed class DriveStrip : FlowLayoutPanel
                 Controls.Add(card);
             }
             ResumeLayout(true);
+            DrivesChanged?.Invoke();
             return;
         }
         for (int i = 0; i < cards.Count; i++) cards[i].SetSnapshot(snapshot[i]);
+    }
+}
+
+/// <summary>
+/// Hosts the <see cref="DriveStrip"/> with a height limit: up to two rows of cards are shown, and with more drives (Windows allows
+/// 26) a vertical scroll bar appears inside this area, so the tabs and the log below always keep their room.
+/// </summary>
+internal sealed class DriveStripArea : Panel
+{
+    private const int MaxRows = 2;
+    public DriveStrip Strip { get; } = new();
+
+    public DriveStripArea()
+    {
+        AutoScroll = true;
+        Strip.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        Strip.Location = new Point(0, 0);
+        Controls.Add(Strip);
+        Strip.SizeChanged += (_, _) => FitHeight();
+        Strip.ControlAdded += (_, _) => FitHeight();
+        Resize += (_, _) => FitWidth();
+        Height = 80;
+    }
+
+    /// <summary>The height of <see cref="MaxRows"/> rows of cards, taken from the real cards (a row is as tall as its tallest card).</summary>
+    private int MaxHeight
+    {
+        get
+        {
+            int row = Strip.Controls.Cast<Control>().Select(c => c.Height + c.Margin.Vertical).DefaultIfEmpty(80).Max();
+            return row * MaxRows + Strip.Margin.Bottom;
+        }
+    }
+
+    private void FitWidth()
+    {
+        // The scroll bar's width is always reserved so showing or hiding it never changes how the cards wrap.
+        int width = Math.Max(100, ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
+        Strip.MaximumSize = new Size(width, 0);
+        Strip.Width = width;
+        FitHeight();
+    }
+
+    private void FitHeight()
+    {
+        int wanted = Math.Min(Strip.Height + Strip.Margin.Bottom, MaxHeight);
+        if (Height != wanted) Height = wanted;
     }
 }
 
@@ -154,10 +217,10 @@ internal sealed class DriveCard : Control
 
     private void UpdateButton()
     {
-        createButton.Text = Snapshot.ProgramFolders
+        createButton.Text = !Snapshot.CanHost ? Loc.T("不可作為搬移目的地") : Snapshot.ProgramFolders
             ? Loc.T("Program Files 已建立")
             : Loc.T("一鍵建立 Program Files");
-        createButton.Enabled = !Snapshot.ProgramFolders;
+        createButton.Enabled = Snapshot.CanHost && !Snapshot.ProgramFolders;
         // Size the button to its text so a long translation wraps inside the button instead of being clipped.
         int textHeight = TextRenderer.MeasureText(createButton.Text, createButton.Font, new Size(Width - 1 - 24, int.MaxValue), TextFormatFlags.WordBreak).Height;
         int buttonHeight = Math.Max(26, textHeight + 12);
@@ -168,7 +231,13 @@ internal sealed class DriveCard : Control
     private void SetTip()
     {
         var s = Snapshot;
-        tip.SetToolTip(this, Loc.F("{0} {1}\r\n{2}\r\n已使用 {3}\r\n剩餘 {4}（{5:P0}）\r\n總容量 {6}", s.Name, s.Label, s.Format, AppInfo.FormatBytes(s.Used), AppInfo.FormatBytes(s.Free), s.FreeRatio, AppInfo.FormatBytes(s.Total)));
+        if (!s.CanHost)
+        {
+            tip.SetToolTip(this, Loc.F("{0} {1}\r\n光碟機與卸除式磁碟不建議作為搬移目的地：搬移後程式必須持續可用，而這類磁碟可能沒有媒體、唯讀或被拔除。", s.Name, s.Label));
+            return;
+        }
+        string text = Loc.F("{0} {1}\r\n{2}\r\n已使用 {3}\r\n剩餘 {4}（{5:P0}）\r\n總容量 {6}", s.Name, s.Label, s.Format, AppInfo.FormatBytes(s.Used), AppInfo.FormatBytes(s.Free), s.FreeRatio, AppInfo.FormatBytes(s.Total));
+        tip.SetToolTip(this, s.External ? text + "\r\n" + Loc.T("⚠ 外接磁碟：拔除後，搬到這裡的程式會無法使用。") : text);
     }
 
     public static Color LevelColor(DriveLevel level) => level switch
@@ -216,6 +285,7 @@ internal sealed class DriveCard : Control
         try
         {
             string title = s.Label.Length > 0 ? $"{s.Name}  {s.Label}" : s.Name;
+            if (s.External) title += "  [" + Loc.T("外接") + "]";
             TextRenderer.DrawText(g, title, boldFont, new Rectangle((int)tx, 6, (int)tw, 18), ForeColor,
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
 
@@ -233,7 +303,7 @@ internal sealed class DriveCard : Control
                 g.FillPath(fillBrush, fillPath);
             }
 
-            string text = Loc.F("剩餘 {0} / {1}", AppInfo.FormatBytes(s.Free), AppInfo.FormatBytes(s.Total));
+            string text = !s.Ready ? Loc.T("沒有光碟") : Loc.F("剩餘 {0} / {1}", AppInfo.FormatBytes(s.Free), AppInfo.FormatBytes(s.Total));
             TextRenderer.DrawText(g, text, smallFont, new Rectangle((int)tx, 40, (int)tw, 16),
                 s.Level == DriveLevel.Critical ? Red : SystemColors.GrayText,
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);

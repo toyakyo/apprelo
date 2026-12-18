@@ -8,7 +8,8 @@ internal sealed partial class MainForm : Form
     private const long SpaceMargin = 256L * 1024 * 1024;
 
     private readonly Journal journal = new();
-    private readonly DriveStrip driveStrip = new();
+    private readonly DriveStripArea driveArea = new();
+    private DriveStrip driveStrip => driveArea.Strip;
     private readonly MigrationService migration;
     private readonly RecoveryService recovery;
     private CancellationTokenSource? cts;
@@ -161,18 +162,19 @@ internal sealed partial class MainForm : Form
         languagePanel.Controls.Add(new Label { Text = Loc.T("語言"), AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
         languagePanel.Controls.Add(languageBox);
 
-        // A plain panel whose height follows the drive strip: the language box sits at the right, the cards take the rest.
+        // The drive area keeps its own height (at most two rows, then it scrolls); this row follows it, with the language box at the right.
         var row = new Panel { Dock = DockStyle.Fill, Height = 80, Margin = new Padding(0), Padding = new Padding(0, 0, languagePanel.PreferredSize.Width + 8, 0) };
         languagePanel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         languagePanel.Location = new Point(Math.Max(0, row.Width - languagePanel.PreferredSize.Width), 0);
         driveStrip.CreateProgramFoldersRequested += CreateProgramFolders;
+        driveStrip.DrivesChanged += () => _ = CheckOfflineTargetsAsync();
         row.Controls.Add(languagePanel);
-        row.Controls.Add(driveStrip);
-        driveStrip.Location = new Point(0, 0);
-        void FitRow() { row.Height = Math.Max(languagePanel.Height, driveStrip.Height + driveStrip.Margin.Bottom); }
-        driveStrip.SizeChanged += (_, _) => FitRow();
-        row.Resize += (_, _) => driveStrip.Width = Math.Max(100, row.Width - row.Padding.Right);
-        driveStrip.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        row.Controls.Add(driveArea);
+        driveArea.Location = new Point(0, 0);
+        driveArea.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        void FitRow() { row.Height = Math.Max(languagePanel.Height, driveArea.Height); }
+        driveArea.SizeChanged += (_, _) => FitRow();
+        row.Resize += (_, _) => driveArea.Width = Math.Max(100, row.Width - row.Padding.Right);
         FitRow();
         return row;
     }
@@ -335,6 +337,7 @@ internal sealed partial class MainForm : Form
                 + Loc.F("{0:N0} 個檔案，共 {1}\r\n", manifest.FileCount, AppInfo.FormatBytes(manifest.TotalBytes))
                 + Loc.F("連結方式：{0}\r\n驗證：{1}\r\n\r\n", linkType.Text, (verifyContent.Checked ? Loc.T("檔案清單、大小與 SHA-256 內容") : Loc.T("檔案清單與大小")))
                 + Loc.T("AppRelo 會先完整複製並驗證，再把原目錄改名為備份，最後建立連結。複製或驗證失敗時會自動刪除副本，原目錄不受影響。\r\n\r\n")
+                + (DriveRules.IsExternal(Path.GetPathRoot(to) ?? "") ? Loc.T("⚠ 目的磁碟是外接磁碟（USB 等）：拔除後，搬到這裡的程式會無法使用。\r\n\r\n") : "")
                 + (PathGuard.VersionedFolderWarning(from) is { } updateWarning ? Loc.F("⚠ 更新相容性提醒：{0}\r\n\r\n", updateWarning) : "")
                 + Loc.T("請確認程式已關閉。要開始嗎？"),
                 Loc.T("確認搬移"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
@@ -539,12 +542,40 @@ internal sealed partial class MainForm : Form
         SetBusy(false);
         Log(Loc.F("AppRelo {0}。紀錄檔：{1}", AppInfo.Version, journal.FilePath));
         RefreshHistory();
+        _ = CheckOfflineTargetsAsync();
         int interrupted = journal.Operations.Count(o => o.Status == OperationStatus.Interrupted);
         if (interrupted > 0)
         {
             tabs.SelectedTab = historyPage;
             MessageBox.Show(this, Loc.F("有 {0} 筆搬移上次沒有正常結束。請在「紀錄與還原」選取它，按「處理中斷」。", interrupted), Loc.T("需要處理"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    private HashSet<Guid> offlineTargets = [];
+
+    /// <summary>
+    /// Finds finished moves whose new folder is on a drive that is not there (an unplugged USB disk), marks them in the history, puts a
+    /// warning on the tab and writes one log line when the situation changes. Runs at start and whenever the set of drives changes.
+    /// </summary>
+    private async Task CheckOfflineTargetsAsync()
+    {
+        if (!journalReady) return;
+        var records = journal.Operations.Where(o => o.Status == OperationStatus.Completed).ToList();
+        var offline = await Task.Run(() => records.Where(RecoveryService.TargetDriveOffline).ToList());
+        var ids = offline.Select(r => r.Id).ToHashSet();
+        if (ids.SetEquals(offlineTargets)) return;
+
+        bool someReturned = offlineTargets.Except(ids).Any();
+        offlineTargets = ids;
+        historyPage.Text = ids.Count > 0 ? Loc.T("紀錄與還原") + "  ⚠ " + ids.Count : Loc.T("紀錄與還原");
+        tabs.Invalidate();
+        if (ids.Count > 0)
+        {
+            string where = string.Join(Loc.T("、"), offline.Select(r => RecoveryService.TargetVolumeRoot(r) is { Length: > 0 } && r.Target.Length >= 2 ? r.Target[..2] : r.Target).Distinct().Take(4));
+            Log(Loc.F("有 {0} 筆搬移的目的磁碟目前找不到（磁碟可能被拔除，{1}），相關程式暫時無法使用。接回磁碟後會自動恢復。", ids.Count, where));
+        }
+        else if (someReturned) Log(Loc.T("先前找不到的目的磁碟都已重新接上。"));
+        RefreshHistory();
     }
 
     private void RefreshHistory()
@@ -566,6 +597,11 @@ internal sealed partial class MainForm : Form
                 r.LastError ?? "",
             ]) { Tag = r };
             if (r.Status == OperationStatus.Interrupted) item.ForeColor = Color.Firebrick;
+            if (offlineTargets.Contains(r.Id))
+            {
+                item.SubItems[1].Text = Loc.T("目的磁碟不在");
+                item.ForeColor = Color.FromArgb(194, 94, 0);
+            }
             history.Items.Add(item);
             if (r.Id == selectedId) item.Selected = true;
         }

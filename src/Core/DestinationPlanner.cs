@@ -21,9 +21,10 @@ internal static class DestinationPlanner
         {
             try
             {
-                if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
+                if (!DriveRules.CanHostPrograms(drive.DriveType) || !drive.IsReady) continue;
                 if (!string.Equals(drive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase)) continue;
                 if (ProgramFolders.IsSystemDrive(drive.Name)) continue;
+                if (DriveRules.IsExternal(drive.Name)) continue; // never choose an unpluggable disk automatically
                 list.Add(drive.RootDirectory.FullName);
             }
             catch (IOException) { }

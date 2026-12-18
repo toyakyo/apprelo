@@ -24,6 +24,26 @@ internal sealed class RecoveryService(Journal journal, Action<string> log)
         return Directory.Exists(r.DiskTarget) ? LinkHealth.Ok : LinkHealth.TargetMissing;
     }
 
+    private static readonly System.Text.RegularExpressions.Regex VolumeRootPattern = new(@"^\\\\\?\\Volume\{[0-9a-fA-F-]+\}\\", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>The root of the volume a record's new folder is on: <c>\\?\Volume{guid}\</c> when the link names the volume, otherwise the drive root.</summary>
+    internal static string TargetVolumeRoot(OperationRecord r)
+    {
+        var match = VolumeRootPattern.Match(r.TargetLinkPath);
+        return match.Success ? match.Value : Path.GetPathRoot(r.Target) ?? "";
+    }
+
+    /// <summary>
+    /// True when a finished move's new folder is on a volume that is not there right now (for example an unplugged USB disk), so
+    /// the program that was moved cannot start. Only the volume is checked, not the folder, so a deleted folder is not reported as a missing drive.
+    /// </summary>
+    public static bool TargetDriveOffline(OperationRecord r)
+    {
+        if (r.Status != OperationStatus.Completed) return false;
+        string root = TargetVolumeRoot(r);
+        return root.Length > 0 && !Directory.Exists(root);
+    }
+
     public static string Describe(LinkHealth state) => state switch
     {
         LinkHealth.Ok => Loc.T("連結正常：原路徑指向新目錄，新目錄存在。"),

@@ -13,6 +13,13 @@ internal static class ProgramFolders
     /// <summary>The drive root (for example <c>D:\</c>) of a drive name such as <c>D:</c>.</summary>
     public static string RootOf(string drive) => Path.GetPathRoot(Path.GetFullPath(drive.TrimEnd('\\') + @"\"))!;
 
+    /// <summary>True when the drive is a ready, local fixed drive (not a CD-ROM, removable or network drive).</summary>
+    public static bool CanHost(string drive)
+    {
+        try { return DriveRules.CanHostPrograms(new DriveInfo(RootOf(drive)).DriveType); }
+        catch (ArgumentException) { return false; }
+    }
+
     public static bool IsSystemDrive(string drive) =>
         string.Equals(RootOf(drive), Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase);
 
@@ -24,6 +31,7 @@ internal static class ProgramFolders
     public static ProgramFoldersResult Create(string drive)
     {
         if (IsSystemDrive(drive)) throw new InvalidOperationException("The Windows drive already has its own Program Files folders.");
+        if (!CanHost(drive)) throw new InvalidOperationException("Only local fixed drives can hold programs.");
         return CreateIn(RootOf(drive));
     }
 
