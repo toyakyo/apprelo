@@ -6,3 +6,9 @@ obj/
 *.apprelo-backup-*
 *.apprelo-restore-*
 /dist/
+*.rsuser
+*.log
+publish/
+TestResults/
+.idea/
+.claude/settings.local.json
