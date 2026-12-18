@@ -27,6 +27,10 @@ internal sealed class UserSettings
     /// <summary>0 = detail list, 1 = large icons.</summary>
     public int AppView { get; set; }
 
+    /// <summary>Look for a newer release when the program starts (at most once a day).</summary>
+    public bool CheckUpdatesOnStart { get; set; } = true;
+    public DateTimeOffset? LastUpdateCheck { get; set; }
+
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static string FilePath { get; } = Path.Combine(Journal.DataDirectory, "settings.json");

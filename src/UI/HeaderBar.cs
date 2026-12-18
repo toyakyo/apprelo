@@ -10,13 +10,15 @@ internal sealed class HeaderBar : Control
 {
     public static readonly Color Back = Color.FromArgb(31, 42, 58);
     private static readonly Color Idle = Color.FromArgb(172, 186, 206);
-    private static readonly Color[] Underline = [Color.FromArgb(84, 170, 240), Color.FromArgb(184, 146, 245), Color.FromArgb(255, 165, 70)];
+    private static readonly Color[] Underline = [Color.FromArgb(84, 170, 240), Color.FromArgb(184, 146, 245), Color.FromArgb(255, 165, 70), Color.FromArgb(90, 205, 130)];
 
+    private static readonly Func<Color, int, Bitmap>[] Icons = [ToolIcons.Apps, ToolIcons.Move, ToolIcons.History, ToolIcons.Update];
     private readonly List<string> titles = [];
     private readonly List<Rectangle> hits = [];
     private readonly Icon? appIcon;
     private int selected;
     private int hover = -1;
+    private readonly HashSet<int> badges = [];
 
     public event EventHandler? SelectedChanged;
 
@@ -37,14 +39,16 @@ internal sealed class HeaderBar : Control
     }
 
     public void SetTabs(IEnumerable<string> names) { titles.Clear(); titles.AddRange(names); Invalidate(); }
+    /// <summary>A small dot on a tab, for "something new here".</summary>
+    public void SetBadge(int index, bool on) { if (on ? badges.Add(index) : badges.Remove(index)) Invalidate(); }
     public void SetTitle(int index, string text) { if (index < titles.Count && titles[index] != text) { titles[index] = text; Invalidate(); } }
 
-    protected override Size DefaultSize => new(800, 52);
+    protected override Size DefaultSize => new(800, 64);
 
     protected override void OnFontChanged(EventArgs e)
     {
         base.OnFontChanged(e);
-        Height = Math.Max(LogicalToDeviceUnits(50), Font.Height * 3);
+        Height = Math.Max(LogicalToDeviceUnits(64), Font.Height * 4);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -66,25 +70,37 @@ internal sealed class HeaderBar : Control
         {
             var sz = TextRenderer.MeasureText(g, "AppRelo", brand, Size.Empty, TextFormatFlags.NoPadding);
             TextRenderer.DrawText(g, "AppRelo", brand, new Point(x, (Height - sz.Height) / 2), Color.White, TextFormatFlags.NoPadding);
-            x += sz.Width + LogicalToDeviceUnits(28);
+            x += sz.Width + LogicalToDeviceUnits(30);
         }
 
-        int gap = LogicalToDeviceUnits(22);
+        int padX = LogicalToDeviceUnits(22), iconSize = LogicalToDeviceUnits(22), iconGap = LogicalToDeviceUnits(9);
         for (int i = 0; i < titles.Count; i++)
         {
             bool isSelected = i == selected;
-            using var font = new Font(Font.FontFamily, Font.Size + 1f, isSelected ? FontStyle.Bold : FontStyle.Regular);
+            using var font = new Font(Font.FontFamily, Font.Size + 1.5f, isSelected ? FontStyle.Bold : FontStyle.Regular);
             var size = TextRenderer.MeasureText(g, titles[i], font, Size.Empty, TextFormatFlags.NoPadding);
-            var rect = new Rectangle(x - gap / 2, 0, size.Width + gap, Height);
+            int width = padX + iconSize + iconGap + size.Width + padX;
+            var rect = new Rectangle(x, 0, width, Height);
             hits.Add(rect);
-            if (i == hover && !isSelected)
-                using (var glow = new SolidBrush(Color.FromArgb(28, 255, 255, 255))) g.FillRectangle(glow, rect.X, LogicalToDeviceUnits(8), rect.Width, Height - LogicalToDeviceUnits(8));
-            TextRenderer.DrawText(g, titles[i], font, new Point(x, (Height - size.Height) / 2 - 1),
-                isSelected || i == hover ? Color.White : Idle, TextFormatFlags.NoPadding);
+            var textColor = isSelected || i == hover ? Color.White : Idle;
+
+            // selected tab: lighter block; hovered: a faint one. A thin divider after each tab keeps them apart.
+            if (isSelected || i == hover)
+                using (var fill = new SolidBrush(isSelected ? Color.FromArgb(46, 62, 86) : Color.FromArgb(38, 52, 72))) g.FillRectangle(fill, rect);
+            using (var line = new Pen(Color.FromArgb(58, 74, 98))) g.DrawLine(line, rect.Right - 1, Height / 5, rect.Right - 1, Height - Height / 5);
+
+            // icon + text, vertically centred as one group
+            using (var icon = Icons[i % Icons.Length](isSelected || i == hover ? Color.White : Idle, iconSize))
+                g.DrawImage(icon, rect.X + padX, (Height - iconSize) / 2);
+            TextRenderer.DrawText(g, titles[i], font, new Point(rect.X + padX + iconSize + iconGap, (Height - size.Height) / 2),
+                textColor, TextFormatFlags.NoPadding);
+
+            if (badges.Contains(i))
+                using (var dot = new SolidBrush(Color.FromArgb(255, 99, 71))) { g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.FillEllipse(dot, rect.Right - padX + LogicalToDeviceUnits(4), Height / 2 - iconSize / 2 - LogicalToDeviceUnits(2), LogicalToDeviceUnits(10), LogicalToDeviceUnits(10)); }
             if (isSelected)
                 using (var bar = new SolidBrush(Underline[i % Underline.Length]))
-                    g.FillRectangle(bar, rect.X + gap / 4, Height - LogicalToDeviceUnits(4), rect.Width - gap / 2, LogicalToDeviceUnits(3));
-            x += size.Width + gap;
+                    g.FillRectangle(bar, rect.X, Height - LogicalToDeviceUnits(4), rect.Width - 1, LogicalToDeviceUnits(4));
+            x += width;
         }
     }
 

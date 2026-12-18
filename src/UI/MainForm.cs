@@ -60,7 +60,9 @@ internal sealed partial class MainForm : Form
         historyPage.Controls.Add(BuildHistoryPage());
         tabs.TabPages.Add(appsPage);
         tabs.TabPages.Add(movePage);
+        updatePage.Controls.Add(BuildUpdatePage());
         tabs.TabPages.Add(historyPage);
+        tabs.TabPages.Add(updatePage);
         tabs.Appearance = TabAppearance.Normal;
         header = new HeaderBar(Icon);
         header.SetTabs(tabs.TabPages.Cast<TabPage>().Select(p => p.Text));
@@ -92,7 +94,7 @@ internal sealed partial class MainForm : Form
         };
         StyleButtons();
         ButtonStyle.NeutralAll(this);
-        Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); };
+        Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); await CheckForUpdateOnStartAsync(); };
     }
 
     // ------------------------------------------------------------------ colours
@@ -105,6 +107,7 @@ internal sealed partial class MainForm : Form
     {
         MakePrimary(migrateButton);
         MakeIconButton(appsRefreshButton, Loc.T("重新整理已安裝程式清單"), ToolIcons.Refresh, Color.FromArgb(50, 50, 50), Color.FromArgb(160, 160, 160), primary: false);
+        MakeIconButton(repairIconsButton, Loc.T("修復圖示：重新尋找沒有圖示（或只有通用圖示）的程式圖示"), ToolIcons.Picture, Color.FromArgb(50, 50, 50), Color.FromArgb(160, 160, 160), primary: false);
         MakeIconButton(moveAppButton, Loc.T("搬移這個程式…（先選取程式，再選擇要放到哪個磁碟）"), ToolIcons.Move, Color.White, Color.FromArgb(130, 134, 140), primary: true);
         foreach (var button in new[] { deleteBackupButton, deleteTargetButton }) button.ForeColor = Color.FromArgb(176, 32, 32);
     }
@@ -163,7 +166,13 @@ internal sealed partial class MainForm : Form
             if (code == settings.Language) return;
             settings.Language = code;
             settings.Save();
-            MessageBox.Show(this, Loc.T("語言變更會在重新啟動 AppRelo 後生效。"), Loc.T("語言"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (busy)
+            {
+                MessageBox.Show(this, Loc.T("語言變更會在重新啟動 AppRelo 後生效。目前有作業進行中，請等它完成後再重新啟動。"), Loc.T("語言"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var restart = MessageBox.Show(this, Loc.T("語言變更需要重新啟動 AppRelo 才會生效。\r\n\r\n要現在關閉並重新啟動嗎？"), Loc.T("語言"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+            if (restart == DialogResult.Yes) Application.Restart();
         };
         var languagePanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = new Padding(0) };
         languagePanel.Controls.Add(new Label { Text = Loc.T("語言"), AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
@@ -239,6 +248,7 @@ internal sealed partial class MainForm : Form
 
     private Control BuildHistoryPage()
     {
+        history.Columns.Add(Loc.T("程式"), 150);
         history.Columns.Add(Loc.T("時間"), 130);
         history.Columns.Add(Loc.T("狀態"), 90);
         history.Columns.Add(Loc.T("原路徑"), 230);
@@ -246,6 +256,8 @@ internal sealed partial class MainForm : Form
         history.Columns.Add(Loc.T("大小"), 80, HorizontalAlignment.Right);
         history.Columns.Add(Loc.T("備份"), 60);
         history.Columns.Add(Loc.T("說明"), 300);
+        ColumnFit.Attach(history);
+        CellToolTip.Attach(history);
         history.SelectedIndexChanged += (_, _) => UpdateHistoryButtons();
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
@@ -353,7 +365,8 @@ internal sealed partial class MainForm : Form
 
             var request = new MigrationRequest(from, to, link, verifyContent.Checked,
                 BeforeSwitch: () => Invoke(() => cancelButton.Enabled = false),
-                ConfirmAclProblems: report => ConfirmAclProblems(report, Loc.T("搬移作業")));
+                ConfirmAclProblems: report => ConfirmAclProblems(report, Loc.T("搬移作業")),
+                AppName: chosenAppLocation.Length > 0 && LinkPaths.SamePath(chosenAppLocation, from) ? chosenAppName : "");
             var sink = ProgressSink(); // created here so Progress<T> captures the UI thread and reports back on it
             var record = await Task.Run(() => migration.Run(request, sink, token));
             source.Clear();
@@ -598,6 +611,7 @@ internal sealed partial class MainForm : Form
             string backup = r.Status is OperationStatus.Completed or OperationStatus.RolledBack
                 ? (RecoveryService.BackupAvailable(r) ? Loc.T("保留") : Loc.T("已刪除")) : "—";
             var item = new ListViewItem([
+                AppNameOf(r),
                 r.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
                 Journal.StatusName(r.Status),
                 r.Source,
@@ -609,7 +623,7 @@ internal sealed partial class MainForm : Form
             if (r.Status == OperationStatus.Interrupted) item.ForeColor = Color.Firebrick;
             if (offlineTargets.Contains(r.Id))
             {
-                item.SubItems[1].Text = Loc.T("目的磁碟不在");
+                item.SubItems[2].Text = Loc.T("目的磁碟不在");
                 item.ForeColor = Color.FromArgb(194, 94, 0);
             }
             history.Items.Add(item);

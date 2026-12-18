@@ -15,6 +15,8 @@ internal sealed class InstalledApp
     /// <summary>Icon file and index from DisplayIcon, or the folder's first exe.</summary>
     public string IconFile { get; set; } = "";
     public int IconIndex { get; set; }
+    /// <summary>The raw UninstallString command line (its executable is a late icon source).</summary>
+    public string UninstallString { get; init; } = "";
     public long EstimatedBytes { get; init; }
     /// <summary>電腦（64 位元）, 電腦（32 位元） or 目前使用者.</summary>
     public string Scope { get; init; } = "";
@@ -113,6 +115,7 @@ internal static class InstalledApps
             LocationGuessed = guessed,
             IconFile = iconFile,
             IconIndex = iconIndex,
+            UninstallString = Text(key, "UninstallString"),
             EstimatedBytes = sizeKb * 1024,
             Scope = scope,
         };
@@ -151,22 +154,94 @@ internal static class InstalledApps
         if (notes.Count > 0) app.Note = string.Join(Loc.T("；"), notes) + Loc.T("。");
     }
 
-    /// <summary>Finds an icon source for an app whose DisplayIcon is missing or unusable.</summary>
-    public static (string File, int Index) IconSource(InstalledApp app)
+    /// <summary>
+    /// Where an app's icon might come from, best first: its DisplayIcon (unless that is a generic Windows file such as msiexec.exe),
+    /// then executables in its folder. <paramref name="deep"/> also looks one folder down, prefers an executable named like the app,
+    /// and tries the App Paths entry and the uninstaller's own icon.
+    /// </summary>
+    public static IEnumerable<(string File, int Index)> IconCandidates(InstalledApp app, bool deep)
     {
-        if (app.IconFile.Length > 0 && File.Exists(app.IconFile)) return (app.IconFile, app.IconIndex);
-        if (app.Location.Length > 0 && Directory.Exists(app.Location))
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool hasLocation = app.Location.Length > 0 && Directory.Exists(app.Location);
+        (string, int)? generic = null;
+
+        if (app.IconFile.Length > 0 && File.Exists(app.IconFile))
+        {
+            if (IsGenericIconFile(app.IconFile)) generic = (app.IconFile, app.IconIndex);
+            else if (seen.Add(app.IconFile + "," + app.IconIndex)) yield return (app.IconFile, app.IconIndex);
+        }
+
+        if (hasLocation)
+            foreach (string exe in FolderExecutables(app, deep))
+                if (seen.Add(exe + ",0")) yield return (exe, 0);
+
+        if (deep)
+        {
+            foreach (string exe in AppPathsExecutables(app))
+                if (seen.Add(exe + ",0")) yield return (exe, 0);
+            string uninstaller = ExePath(app.UninstallString);
+            if (uninstaller.Length > 0 && File.Exists(uninstaller) && !IsSystemExe(uninstaller) && seen.Add(uninstaller + ",0")) yield return (uninstaller, 0);
+        }
+
+        if (generic is { } g) yield return g; // last resort: better a generic icon than none
+    }
+
+    /// <summary>True for icons that come from Windows itself (msiexec.exe, system DLLs): every MSI program would look the same.</summary>
+    public static bool IsGenericIconFile(string file) => IsSystemExe(file);
+
+    private static IEnumerable<string> FolderExecutables(InstalledApp app, bool deep)
+    {
+        var found = new List<string>();
+        try
+        {
+            found.AddRange(Directory.EnumerateFiles(app.Location, "*.exe").Take(60));
+            if (deep)
+                foreach (string dir in Directory.EnumerateDirectories(app.Location).Take(30))
+                    try { found.AddRange(Directory.EnumerateFiles(dir, "*.exe").Take(20)); } catch (Exception) { /* unreadable subfolder */ }
+        }
+        catch (Exception) { /* unreadable folder: no candidates */ }
+
+        string key = Normalize(app.Name);
+        static bool Noise(string file)
+        {
+            string n = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+            return n.StartsWith("unins") || n.Contains("uninstall") || n.Contains("setup") || n.Contains("crash") || n.Contains("update")
+                || n.Contains("helper") || n.Contains("report") || n.Contains("vc_redist") || n.Contains("install");
+        }
+        long Size(string f) { try { return new FileInfo(f).Length; } catch (Exception) { return 0; } }
+
+        var usable = found.Where(f => !Noise(f)).ToList();
+        if (!deep) return usable.Take(1).Concat(found.Where(f => !Path.GetFileName(f).StartsWith("unins", StringComparison.OrdinalIgnoreCase)).Take(1));
+        return usable
+            .OrderByDescending(f => { string n = Normalize(Path.GetFileNameWithoutExtension(f)); return n.Length >= 3 && (key.Contains(n) || n.Contains(key)) ? 1 : 0; })
+            .ThenByDescending(Size)
+            .Take(6);
+    }
+
+    private static IEnumerable<string> AppPathsExecutables(InstalledApp app)
+    {
+        if (app.Location.Length == 0) yield break;
+        var results = new List<string>();
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {
             try
             {
-                string? exe = Directory.EnumerateFiles(app.Location, "*.exe")
-                    .FirstOrDefault(f => !Path.GetFileName(f).StartsWith("unins", StringComparison.OrdinalIgnoreCase));
-                if (exe is not null) return (exe, 0);
+                using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+                using var paths = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths");
+                if (paths is null) continue;
+                foreach (string name in paths.GetSubKeyNames())
+                {
+                    using var sub = paths.OpenSubKey(name);
+                    string exe = ((sub?.GetValue("") as string) ?? "").Trim().Trim('"');
+                    if (exe.Length > 0 && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && LinkPaths.IsUnder(exe, app.Location) && File.Exists(exe)) results.Add(exe);
+                }
             }
-            catch (Exception) { /* fall through to no icon */ }
+            catch (Exception) { /* registry unreadable: skip */ }
         }
-        return ("", 0);
+        foreach (string r in results.Distinct(StringComparer.OrdinalIgnoreCase)) yield return r;
     }
+
+    private static string Normalize(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
 
     private static string Text(RegistryKey key, string name)
         => (key.GetValue(name) as string)?.Trim() ?? "";

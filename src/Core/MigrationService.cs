@@ -32,7 +32,7 @@ internal sealed class ProgressMeter(IProgress<ProgressInfo> sink, string stage, 
 /// null or returns false the move is cancelled, because the copy would not have the original's access rights.
 /// </param>
 internal sealed record MigrationRequest(string Source, string Target, LinkKind Link, bool VerifyContent, Action? BeforeSwitch,
-    Func<CopyReport, bool>? ConfirmAclProblems = null);
+    Func<CopyReport, bool>? ConfirmAclProblems = null, string AppName = "");
 
 /// <summary>Raised when permissions could not be copied and the user did not accept the difference.</summary>
 internal sealed class AclCopyException(CopyReport report, string? action = null)
@@ -59,6 +59,7 @@ internal sealed class MigrationService(Journal journal, Action<string> log)
         var manifest = TreeScanner.Scan(source, token);
         var record = new OperationRecord
         {
+            AppName = request.AppName,
             Source = source,
             Target = target,
             Backup = source + ".apprelo-backup-" + DateTime.Now.ToString("yyyyMMddHHmmss"),

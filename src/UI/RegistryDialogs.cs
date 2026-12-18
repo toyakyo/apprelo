@@ -90,6 +90,7 @@ internal sealed class RegistryReviewDialog : Form
         list.Columns.Add(Loc.T("值名稱"), 100);
         list.Columns.Add(Loc.T("目前的內容"), 280);
         list.Columns.Add(Loc.T("更新後的內容"), 280);
+        ColumnFit.Attach(list);
         BuildItems(scan.Changes);
         list.ItemChecked += (_, _) => UpdateCounter();
 

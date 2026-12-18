@@ -13,6 +13,7 @@ internal sealed partial class MainForm
     private readonly CheckBox onlyMovable = new() { Text = Loc.T("只顯示可搬移的"), AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
     private readonly Button appsRefreshButton = new() { Enabled = true };
     private readonly Button moveAppButton = new() { Enabled = false };
+    private readonly Button repairIconsButton = new() { Enabled = true };
     private readonly ListView appsList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
     private readonly Label appDetail = new() { AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
     private readonly ImageList smallIcons = new() { ColorDepth = ColorDepth.Depth32Bit };
@@ -43,6 +44,7 @@ internal sealed partial class MainForm
         appsList.Columns.Add(appColumnNames[4], 90);
         appsList.Columns.Add(appColumnNames[5], 300);
         appsList.Columns.Add(appColumnNames[6], 110);
+        ColumnFit.Attach(appsList);
 
         appView.Items.AddRange([Loc.T("詳細清單"), Loc.T("大圖示")]);
         appView.SelectedIndex = Math.Clamp(settings.AppView, 0, 1);
@@ -55,6 +57,7 @@ internal sealed partial class MainForm
         onlyMovable.CheckedChanged += (_, _) => FillApps();
         appsRefreshButton.Click += async (_, _) => await LoadAppsAsync();
         moveAppButton.Click += (_, _) => StartMoveSelectedApp();
+        repairIconsButton.Click += (_, _) => RepairIcons();
         appsList.ItemActivate += (_, _) => StartMoveSelectedApp();
         appsList.SelectedIndexChanged += (_, _) => { ShowAppDetail(); UpdateAppButtons(); };
         appsList.ColumnClick += (_, e) =>
@@ -67,7 +70,7 @@ internal sealed partial class MainForm
         UpdateAppSortHeaders();
 
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        toolbar.Controls.AddRange([appSearch, appView, onlyMovable, appsRefreshButton, moveAppButton]);
+        toolbar.Controls.AddRange([appSearch, appView, onlyMovable, appsRefreshButton, moveAppButton, repairIconsButton]);
 
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 1, RowCount = 3 };
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -177,37 +180,56 @@ internal sealed partial class MainForm
             appsList.Columns[i].Text = appColumnNames[i] + (i == appSortColumn ? (appSortAscending ? " ▲" : " ▼") : "");
     }
 
-    /// <summary>Extracts icons on a worker thread, once per icon file, and fills them in as they arrive.</summary>
-    private void LoadIconsInBackground()
+    /// <summary>
+    /// Extracts icons on a worker thread, once per icon file, and fills them in as they arrive. With <paramref name="repair"/> it
+    /// searches harder (more folders, App Paths, the uninstaller) for apps that have no icon or only a generic Windows one.
+    /// </summary>
+    private void LoadIconsInBackground(bool repair = false)
     {
         iconCts?.Cancel();
         iconCts = new CancellationTokenSource();
         var token = iconCts.Token;
-        var apps = allApps.Where(a => !iconKeys.ContainsKey(a)).ToList();
+        var apps = allApps.Where(a => !iconKeys.TryGetValue(a, out var k) || (repair && InstalledApps.IsGenericIconFile(k[..Math.Max(0, k.LastIndexOf(','))]))).ToList();
         _ = Task.Run(() =>
         {
             var batch = new List<(InstalledApp App, string Key, Bitmap? Large, Bitmap? Small)>();
             var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            int found = 0;
             foreach (var app in apps)
             {
                 if (token.IsCancellationRequested) break;
-                var (file, index) = InstalledApps.IconSource(app);
-                if (file.Length == 0) continue;
-                string key = file + "," + index;
-                if (seen.TryGetValue(key, out bool ok))
+                foreach (var (file, index) in InstalledApps.IconCandidates(app, deep: true))
                 {
-                    if (ok) batch.Add((app, key, null, null));
-                }
-                else
-                {
-                    var (large, small) = AppIcons.Extract(file, index);
-                    seen[key] = large is not null || small is not null;
-                    if (seen[key]) batch.Add((app, key, large, small));
+                    if (token.IsCancellationRequested) break;
+                    string key = file + "," + index;
+                    if (seen.TryGetValue(key, out bool ok))
+                    {
+                        if (!ok) continue;
+                        batch.Add((app, key, null, null));
+                    }
+                    else
+                    {
+                        var (large, small) = AppIcons.Extract(file, index);
+                        seen[key] = large is not null || small is not null;
+                        if (!seen[key]) continue;
+                        batch.Add((app, key, large, small));
+                    }
+                    found++;
+                    break; // the best candidate that works wins
                 }
                 if (batch.Count >= 24) { PostIcons(batch, token); batch = []; }
             }
             if (batch.Count > 0) PostIcons(batch, token);
+            if (repair) BeginInvoke(() => { if (!IsDisposed) { Log(Loc.F("修復圖示：重新檢查了 {0} 個程式，找到 {1} 個圖示。", apps.Count, found)); UpdateAppButtons(); } });
         }, token);
+    }
+
+    private void RepairIcons()
+    {
+        if (appsLoading || allApps.Count == 0) return;
+        int missing = allApps.Count(a => !iconKeys.ContainsKey(a));
+        Log(Loc.F("修復圖示：正在重新尋找 {0} 個沒有圖示的程式…", missing));
+        LoadIconsInBackground(repair: true);
     }
 
     private void PostIcons(List<(InstalledApp App, string Key, Bitmap? Large, Bitmap? Small)> batch, CancellationToken token)
@@ -255,9 +277,22 @@ internal sealed partial class MainForm
     {
         moveAppButton.Enabled = !busy && journalReady && SelectedApp is { Blocked: null };
         appsRefreshButton.Enabled = !busy && !appsLoading;
+        repairIconsButton.Enabled = !appsLoading && allApps.Count > 0;
     }
 
     /// <summary>Fills in the 搬移 tab for the selected program and asks where to put it. The move itself still needs 開始搬移.</summary>
+    private string chosenAppName = "", chosenAppLocation = "";
+
+    /// <summary>The name to show for a history record: the recorded one, else the installed program at that folder, else the folder's name.</summary>
+    private string AppNameOf(OperationRecord r)
+    {
+        if (r.AppName.Length > 0) return r.AppName;
+        var app = allApps.FirstOrDefault(a => a.Location.Length > 0 && LinkPaths.SamePath(a.Location, r.Source));
+        if (app is not null) return app.Name;
+        string leaf = Path.GetFileName(r.Source.TrimEnd('\\', '/'));
+        return leaf.Length > 0 ? leaf : r.Source;
+    }
+
     private void StartMoveSelectedApp()
     {
         if (busy || !journalReady || SelectedApp is not { } app) return;
@@ -265,6 +300,8 @@ internal sealed partial class MainForm
         if (app.Note is not null && !ConfirmDanger(Loc.F("{0}\r\n{1}\r\n\r\n{2}\r\n\r\n要繼續選擇目的地嗎？", app.Name, app.Location, app.Note))) return;
 
         source.Text = app.Location;
+        chosenAppName = app.Name;
+        chosenAppLocation = app.Location;
         destination.Clear();
         tabs.SelectedTab = movePage;
         Log(Loc.F("已選擇「{0}」：{1}", app.Name, app.Location));

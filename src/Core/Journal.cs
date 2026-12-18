@@ -12,6 +12,8 @@ internal sealed class OperationRecord
     public Guid Id { get; set; } = Guid.NewGuid();
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
+    /// <summary>The program's name (from the installed-programs list) when the move was started from there; empty for older records.</summary>
+    public string AppName { get; set; } = "";
     public string Source { get; set; } = "";
     public string Target { get; set; } = "";
     /// <summary>

@@ -6,11 +6,13 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 
 ## What it does
 
-**Drive bar** (above the tabs): one card per local drive with a capacity bar and free/total size, refreshed every two seconds; red below 10% free, amber below 20%, green otherwise. Window size/position, the movable-only filter and the program list's sort order are remembered in `%ProgramData%\AppRelo\settings.json`.
+The window has four tabs (Installed programs, Move, History and recovery, Updates) in a dark header band that shares the title bar's colour (the coloured title bar needs Windows 11; Windows 10 keeps its normal title bar). The Updates tab shows a red dot when a newer release exists. Lists adapt their column widths to the window width, and a cell that is cut off shows its full text in a tooltip.
+
+**Drive bar** (above the tabs): one card per local drive with a capacity bar and free/total size, refreshed every two seconds; red below 10% free, amber below 20%, green otherwise. Window size/position, the movable-only filter, the program list's sort order and the update-check option are remembered in `%ProgramData%\AppRelo\settings.json`.
 
 **Installed programs** (`已安裝程式` tab, opens first)
 
-- Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter.
+- Lists programs from the registry's uninstall keys (64-bit, 32-bit and current user; read only) with icon, status, estimated size, publisher, version and install folder. Search, large-icon view and a "movable only" filter. The toolbar has icon buttons (with tooltips) for refreshing the list, moving the selected program and **repairing icons**: programs whose icon is missing or only a generic Windows one (for example MSI programs that point at `msiexec.exe`) are searched again in their folder, one folder deeper, App Paths and the uninstaller.
 - Double-click a program (or select it and press `搬移這個程式…`), choose the parent folder on the other drive, and the `搬移` tab is filled in. The move still starts only from `開始搬移`, with every check below.
 - Install paths whose final folder looks like a product version are flagged before continuing. Updates may create a new sibling version folder on the original volume; AppRelo only links the folder moved. Moving a stable product parent may cover future versions, but confirm it contains no other programs or shared components.
 - Programs without a recorded install folder, with a missing folder, in protected locations or already moved by AppRelo are shown but cannot be picked. When the folder is guessed from the uninstaller's location, or other programs share or contain it, AppRelo says so before you continue.
@@ -35,9 +37,15 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 - **Delete new-location copy** after a rollback.
 - **Resolve interrupted** operations after a crash or power loss: AppRelo works out whether the switch happened and either cleans up the partial copy, puts the original back, or marks the move as completed. When the state is ambiguous it changes nothing and shows what it found.
 - **Upgrade link** turns a link made by an older version (drive-letter based) into a volume link. Only the link is replaced.
+- Each record starts with the program's name (kept from the Installed programs tab; older records use the matching installed program or the folder name).
+- **Update registry…** / **Restore registry** for the selected move (see "Registry paths").
 - **Check link**, open either folder in Explorer.
 
 Deletions only ever remove links as links and never follow them. A log of each day's actions is written to `%ProgramData%\AppRelo\logs`.
+
+## Updates
+
+The **Updates** tab asks GitHub (one anonymous request to the public releases API of this project) for the newest published release and shows its notes. "Check for updates when the program starts" is on by default and runs at most once a day in the background; failures are silent. AppRelo never downloads or installs anything by itself: the button only opens the release page.
 
 ## Registry paths
 
@@ -58,7 +66,7 @@ When you move a program from the **Installed programs** tab that sits directly i
 
 ## Language
 
-The interface is available in Traditional Chinese, English and Japanese. Pick **Auto / 繁體中文 / English / 日本語** with the language box at the top right; the choice is saved in `settings.json` and applies at the next start (Auto follows the Windows display language: Chinese, Japanese, otherwise English). Source strings are written in Chinese and wrapped in `Loc.T` / `Loc.F`; the translations live in `src/Core/Strings.En.cs` and `src/Core/Strings.Ja.cs`. A unit test fails if a string has no English or Japanese entry or a Chinese string is left outside `Loc`.
+The interface is available in Traditional Chinese, English and Japanese. Pick **Auto / 繁體中文 / English / 日本語** with the language box at the top right; the choice is saved in `settings.json` and applies after a restart, which AppRelo offers to do for you right away (Auto follows the Windows display language: Chinese, Japanese, otherwise English). Source strings are written in Chinese and wrapped in `Loc.T` / `Loc.F`; the translations live in `src/Core/Strings.En.cs` and `src/Core/Strings.Ja.cs`. A unit test fails if a string has no English or Japanese entry or a Chinese string is left outside `Loc`.
 
 ## Build
 
@@ -77,7 +85,7 @@ The version is written in one place, `<Version>` in `AppRelo.csproj`; bump it wi
 dotnet test .\tests\AppRelo.Tests\AppRelo.Tests.csproj
 ```
 
-The xUnit tests cover the protected-path policy, link/tree scanning, verification, safe deletion and the interrupted-operation recovery plans. They create and delete temporary folders and junctions below the test output folder (or `<drive>:\apprelo-tests` when the repository is inside a user profile); they never touch `%ProgramData%\AppRelo`.
+The xUnit tests cover the protected-path policy, link/tree scanning, verification, safe deletion, the interrupted-operation recovery plans, registry path matching and update/restore (in a scratch `HKCU\Software\AppRelo.Tests` key that is deleted afterwards), icon-source selection, update-check parsing and localisation. They create and delete temporary folders and junctions below the test output folder (or `<drive>:\apprelo-tests` when the repository is inside a user profile); they never touch `%ProgramData%\AppRelo`. To run the app (or a screenshot harness) without administrator rights, set the environment variable `APPRELO_DATA_DIR` to another folder; the journal, settings, logs and registry backups then live there.
 
 ## Manual recovery
 
@@ -87,7 +95,7 @@ If AppRelo itself cannot be used: close the application, remove the link at the 
 
 Shipped versions are listed in [CHANGELOG.md](CHANGELOG.md); the current release is in `AppRelo.csproj`.
 
-- **Done:** registry path update with review, `.reg` backup and restore; guarded folder mover with copy verification and junction/symlink; operation history, rollback, interrupted-operation recovery, cancellation and progress; ACL/time/attribute preservation, locked-file detection, protected-path policy and SHA-256 verification; installed-programs list; drive capacity strip; volume-based links; Traditional Chinese, English and Japanese interface; one-click `Program Files` folders and automatic destination mapping.
+- **Done:** update check (GitHub releases, opens the release page); icon repair; registry path update with review, `.reg` backup and restore; guarded folder mover with copy verification and junction/symlink; operation history, rollback, interrupted-operation recovery, cancellation and progress; ACL/time/attribute preservation, locked-file detection, protected-path policy and SHA-256 verification; installed-programs list; drive capacity strip; volume-based links; Traditional Chinese, English and Japanese interface; one-click `Program Files` folders and automatic destination mapping.
 - **Next:** installer/uninstaller integration is not planned yet; suggestions welcome.
 - **1.0 — release readiness:** supported-app policy, signed installer, accessibility, and Windows version matrix.
 
