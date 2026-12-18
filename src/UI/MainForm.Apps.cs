@@ -20,6 +20,9 @@ internal sealed partial class MainForm
 
     private List<InstalledApp> allApps = [];
     private readonly Dictionary<InstalledApp, string> iconKeys = [];
+    private static readonly string[] appColumnNames = ["名稱", "狀態", "預估大小", "發行者", "版本", "安裝位置", "來源"];
+    private int appSortColumn;
+    private bool appSortAscending = true;
     private CancellationTokenSource? iconCts;
     private bool appsLoading;
     private bool appsDirty = true;
@@ -33,13 +36,13 @@ internal sealed partial class MainForm
         appsList.SmallImageList = smallIcons;
         appsList.LargeImageList = largeIcons;
 
-        appsList.Columns.Add("名稱", 260);
-        appsList.Columns.Add("狀態", 100);
-        appsList.Columns.Add("預估大小", 80, HorizontalAlignment.Right);
-        appsList.Columns.Add("發行者", 160);
-        appsList.Columns.Add("版本", 90);
-        appsList.Columns.Add("安裝位置", 300);
-        appsList.Columns.Add("來源", 110);
+        appsList.Columns.Add(appColumnNames[0], 260);
+        appsList.Columns.Add(appColumnNames[1], 100);
+        appsList.Columns.Add(appColumnNames[2], 80, HorizontalAlignment.Right);
+        appsList.Columns.Add(appColumnNames[3], 160);
+        appsList.Columns.Add(appColumnNames[4], 90);
+        appsList.Columns.Add(appColumnNames[5], 300);
+        appsList.Columns.Add(appColumnNames[6], 110);
 
         appView.Items.AddRange(["詳細清單", "大圖示"]);
         appView.SelectedIndex = 0;
@@ -50,6 +53,14 @@ internal sealed partial class MainForm
         moveAppButton.Click += (_, _) => StartMoveSelectedApp();
         appsList.ItemActivate += (_, _) => StartMoveSelectedApp();
         appsList.SelectedIndexChanged += (_, _) => { ShowAppDetail(); UpdateAppButtons(); };
+        appsList.ColumnClick += (_, e) =>
+        {
+            if (appSortColumn == e.Column) appSortAscending = !appSortAscending;
+            else { appSortColumn = e.Column; appSortAscending = true; }
+            UpdateAppSortHeaders();
+            FillApps();
+        };
+        UpdateAppSortHeaders();
 
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
         toolbar.Controls.AddRange([appSearch, appView, onlyMovable, appsRefreshButton, moveAppButton]);
@@ -101,14 +112,18 @@ internal sealed partial class MainForm
         string query = appSearch.Text.Trim();
         appsList.BeginUpdate();
         appsList.Items.Clear();
-        foreach (var app in allApps)
+        var visibleApps = allApps.Where(app =>
         {
-            if (onlyMovable.Checked && app.Blocked is not null) continue;
-            if (query.Length > 0
-                && !app.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-                && !app.Publisher.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-                && !app.Location.Contains(query, StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (onlyMovable.Checked && app.Blocked is not null) return false;
+            return query.Length == 0
+                || app.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || app.Publisher.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || app.Location.Contains(query, StringComparison.OrdinalIgnoreCase);
+        }).ToList();
+        visibleApps.Sort(CompareApps);
+
+        foreach (var app in visibleApps)
+        {
             var item = new ListViewItem([
                 app.Name,
                 app.StatusText,
@@ -132,6 +147,30 @@ internal sealed partial class MainForm
         appsList.EndUpdate();
         ShowAppDetail();
         UpdateAppButtons();
+    }
+
+    private int CompareApps(InstalledApp left, InstalledApp right)
+    {
+        int result = appSortColumn switch
+        {
+            0 => StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name),
+            1 => StringComparer.CurrentCultureIgnoreCase.Compare(left.StatusText, right.StatusText),
+            2 => left.EstimatedBytes.CompareTo(right.EstimatedBytes),
+            3 => StringComparer.CurrentCultureIgnoreCase.Compare(left.Publisher, right.Publisher),
+            4 => StringComparer.CurrentCultureIgnoreCase.Compare(left.Version, right.Version),
+            5 => StringComparer.CurrentCultureIgnoreCase.Compare(left.Location, right.Location),
+            6 => StringComparer.CurrentCultureIgnoreCase.Compare(left.Scope, right.Scope),
+            _ => 0,
+        };
+        if (result == 0 && appSortColumn != 0)
+            result = StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name);
+        return appSortAscending ? result : -result;
+    }
+
+    private void UpdateAppSortHeaders()
+    {
+        for (int i = 0; i < appsList.Columns.Count; i++)
+            appsList.Columns[i].Text = appColumnNames[i] + (i == appSortColumn ? (appSortAscending ? " ▲" : " ▼") : "");
     }
 
     /// <summary>Extracts icons on a worker thread, once per icon file, and fills them in as they arrive.</summary>

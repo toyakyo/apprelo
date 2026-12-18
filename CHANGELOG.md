@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-17
+
+- 已安裝程式清單可點擊欄位標題排序；預估大小採數值排序，標題顯示排序方向。
+
 ## 0.2.0 — 2026-12-17
 
 - Warns when an install path appears to end in a version-specific directory, since future updates may create a new folder on the original volume; checks the app list and manual move confirmation.
