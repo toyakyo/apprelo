@@ -59,6 +59,13 @@ internal sealed partial class MainForm : Form
         tabs.TabPages.Add(appsPage);
         tabs.TabPages.Add(movePage);
         tabs.TabPages.Add(historyPage);
+        // The three tabs are the whole app, so let their headers share the full width instead of hugging the left edge.
+        tabs.SizeMode = TabSizeMode.Fixed;
+        tabs.DrawMode = TabDrawMode.OwnerDrawFixed; // each tab gets its own colour so the three functions are easy to tell apart
+        tabs.DrawItem += DrawTabHeader;
+        tabs.Padding = new Point(12, 6);
+        tabs.Resize += (_, _) => FitTabHeaders();
+        HandleCreated += (_, _) => FitTabHeaders();
         tabs.SelectedIndexChanged += async (_, _) => { if (tabs.SelectedTab == appsPage && appsDirty) await LoadAppsAsync(); };
 
         var logGroup = new GroupBox { Text = Loc.T("紀錄"), Dock = DockStyle.Fill, Padding = new Padding(8) };
@@ -79,12 +86,64 @@ internal sealed partial class MainForm : Form
             e.Cancel = true;
             MessageBox.Show(this, Loc.T("作業進行中。請先按「取消」或等它完成再關閉。"), "AppRelo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
+        StyleButtons();
         Shown += async (_, _) => { LoadJournal(); await LoadAppsAsync(); };
+    }
+
+    // ------------------------------------------------------------------ colours
+
+    private static readonly Color[] TabColors = [Color.FromArgb(15, 108, 189), Color.FromArgb(122, 79, 181), Color.FromArgb(194, 94, 0)];
+    private static readonly Color TabIdle = Color.FromArgb(232, 235, 240);
+    private static readonly Color Accent = Color.FromArgb(15, 108, 189);
+
+    /// <summary>The selected tab is filled with its own colour and white bold text; the others are light with a coloured bottom edge.</summary>
+    private void DrawTabHeader(object? sender, DrawItemEventArgs e)
+    {
+        var color = TabColors[e.Index % TabColors.Length];
+        bool selected = e.Index == tabs.SelectedIndex;
+        var bounds = Rectangle.Inflate(e.Bounds, -1, 0);
+        using (var fill = new SolidBrush(selected ? color : TabIdle)) e.Graphics.FillRectangle(fill, bounds);
+        if (!selected)
+            using (var bar = new SolidBrush(color)) e.Graphics.FillRectangle(bar, bounds.X, bounds.Bottom - 4, bounds.Width, 4);
+        using var font = new Font(tabs.Font, selected ? FontStyle.Bold : FontStyle.Regular);
+        TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, font, bounds,
+            selected ? Color.White : Color.FromArgb(40, 40, 40),
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+
+    /// <summary>The main actions are blue, the destructive ones red, so they stand out from the neutral buttons.</summary>
+    private void StyleButtons()
+    {
+        foreach (var button in new[] { moveAppButton, migrateButton }) MakePrimary(button);
+        foreach (var button in new[] { deleteBackupButton, deleteTargetButton }) button.ForeColor = Color.FromArgb(176, 32, 32);
+    }
+
+    private static void MakePrimary(Button button)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 0;
+        button.Padding = new Padding(10, 2, 10, 2);
+        void Paint()
+        {
+            button.BackColor = button.Enabled ? Accent : Color.FromArgb(214, 218, 224);
+            button.ForeColor = button.Enabled ? Color.White : Color.FromArgb(130, 134, 140);
+            button.Font = new Font(button.Font, button.Enabled ? FontStyle.Bold : FontStyle.Regular);
+        }
+        button.EnabledChanged += (_, _) => Paint();
+        Paint();
     }
 
     // ------------------------------------------------------------------ layout
 
     /// <summary>The drive cards on the left and the language box on the right.</summary>
+    private void FitTabHeaders()
+    {
+        if (tabs.TabCount == 0 || tabs.ClientSize.Width <= 0) return;
+        int width = Math.Max(80, (tabs.ClientSize.Width - 4) / tabs.TabCount);
+        var size = new Size(width, Math.Max(32, tabs.Font.Height + 14));
+        if (tabs.ItemSize != size) tabs.ItemSize = size; // setting it resizes the control, which raises Resize again
+    }
+
     private Control BuildTopRow()
     {
         var languageBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
@@ -102,12 +161,19 @@ internal sealed partial class MainForm : Form
         languagePanel.Controls.Add(new Label { Text = Loc.T("語言"), AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
         languagePanel.Controls.Add(languageBox);
 
-        var row = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        // A plain panel whose height follows the drive strip: the language box sits at the right, the cards take the rest.
+        var row = new Panel { Dock = DockStyle.Fill, Height = 80, Margin = new Padding(0), Padding = new Padding(0, 0, languagePanel.PreferredSize.Width + 8, 0) };
+        languagePanel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        languagePanel.Location = new Point(Math.Max(0, row.Width - languagePanel.PreferredSize.Width), 0);
         driveStrip.CreateProgramFoldersRequested += CreateProgramFolders;
-        row.Controls.Add(driveStrip, 0, 0);
-        row.Controls.Add(languagePanel, 1, 0);
+        row.Controls.Add(languagePanel);
+        row.Controls.Add(driveStrip);
+        driveStrip.Location = new Point(0, 0);
+        void FitRow() { row.Height = Math.Max(languagePanel.Height, driveStrip.Height + driveStrip.Margin.Bottom); }
+        driveStrip.SizeChanged += (_, _) => FitRow();
+        row.Resize += (_, _) => driveStrip.Width = Math.Max(100, row.Width - row.Padding.Right);
+        driveStrip.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        FitRow();
         return row;
     }
 
@@ -277,7 +343,8 @@ internal sealed partial class MainForm : Form
             var request = new MigrationRequest(from, to, link, verifyContent.Checked,
                 BeforeSwitch: () => Invoke(() => cancelButton.Enabled = false),
                 ConfirmAclProblems: report => ConfirmAclProblems(report, Loc.T("搬移作業")));
-            var record = await Task.Run(() => migration.Run(request, ProgressSink(), token));
+            var sink = ProgressSink(); // created here so Progress<T> captures the UI thread and reports back on it
+            var record = await Task.Run(() => migration.Run(request, sink, token));
             source.Clear();
             destination.Clear();
             await OfferDeleteBackupAsync(record);
@@ -387,7 +454,8 @@ internal sealed partial class MainForm : Form
                 }
             }
             if (!await ConfirmNoLocksAsync(manifest, token)) return;
-            await Task.Run(() => recovery.Rollback(r, mode, ProgressSink(), token, report => ConfirmAclProblems(report, Loc.T("還原作業"))), token);
+            var sink = ProgressSink(); // created on the UI thread so progress is reported back on it
+            await Task.Run(() => recovery.Rollback(r, mode, sink, token, report => ConfirmAclProblems(report, Loc.T("還原作業"))), token);
             MessageBox.Show(this, Loc.F("已還原「{0}」。\r\n\r\n新目錄「{1}」仍保留，確認程式正常後可在紀錄中刪除。", r.Source, r.Target), Loc.T("還原完成"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (OperationCanceledException) { Log(Loc.T("已取消還原，沒有任何變動。")); }

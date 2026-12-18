@@ -36,7 +36,7 @@ internal sealed class DriveStrip : FlowLayoutPanel
 
     public DriveStrip()
     {
-        Dock = DockStyle.Fill;
+        Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         WrapContents = true;
@@ -114,7 +114,7 @@ internal sealed class DriveCard : Control
 
     private const int BaseHeight = 62;
     private readonly ToolTip tip = new();
-    private readonly Button createButton = new() { Height = 24, FlatStyle = FlatStyle.System };
+    private readonly Button createButton = new() { UseVisualStyleBackColor = true };
 
     public event Action<DriveSnapshot>? CreateProgramFoldersRequested;
 
@@ -125,17 +125,16 @@ internal sealed class DriveCard : Control
         Snapshot = snapshot;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         bool offerButton = !ProgramFolders.IsSystemDrive(snapshot.Name);
-        Size = new Size(240, offerButton ? BaseHeight + 30 : BaseHeight);
+        Size = new Size(240, BaseHeight);
         if (offerButton)
         {
-            createButton.SetBounds(0, BaseHeight + 4, 239, 24);
             createButton.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             createButton.Click += (_, _) => CreateProgramFoldersRequested?.Invoke(Snapshot);
             Controls.Add(createButton);
         }
         Margin = new Padding(0, 0, 8, 6);
         SetTip();
-        UpdateButton();
+        if (offerButton) UpdateButton();
     }
 
     protected override void Dispose(bool disposing)
@@ -149,16 +148,21 @@ internal sealed class DriveCard : Control
         if (next == Snapshot) return;
         Snapshot = next;
         SetTip();
-        UpdateButton();
+        if (!ProgramFolders.IsSystemDrive(next.Name)) UpdateButton();
         Invalidate();
     }
 
     private void UpdateButton()
     {
         createButton.Text = Snapshot.ProgramFolders
-            ? Loc.T("「Program Files」資料夾都已建立")
-            : Loc.T("一鍵建立 Program Files 資料夾");
+            ? Loc.T("Program Files 已建立")
+            : Loc.T("一鍵建立 Program Files");
         createButton.Enabled = !Snapshot.ProgramFolders;
+        // Size the button to its text so a long translation wraps inside the button instead of being clipped.
+        int textHeight = TextRenderer.MeasureText(createButton.Text, createButton.Font, new Size(Width - 1 - 24, int.MaxValue), TextFormatFlags.WordBreak).Height;
+        int buttonHeight = Math.Max(26, textHeight + 12);
+        createButton.SetBounds(0, BaseHeight + 4, Width - 1, buttonHeight);
+        Height = BaseHeight + 4 + buttonHeight + 2;
     }
 
     private void SetTip()
