@@ -39,6 +39,12 @@ AppRelo is a Windows desktop tool for relocating a selected application director
 
 Deletions only ever remove links as links and never follow them. A log of each day's actions is written to `%ProgramData%\AppRelo\logs`.
 
+## Program Files folders on other drives
+
+Under every drive except the Windows drive, the drive strip has a **Create "Program Files" folders** button. It creates `Program Files` and `Program Files (x86)` at the root of that drive (existing folders and files are never touched), giving you a conventional place to move programs to, for example `D:\Program Files\SomeApp`. The button asks for confirmation first.
+
+When you move a program from the **Installed programs** tab that sits directly in `C:\Program Files` or `C:\Program Files (x86)`, and exactly one other drive has a folder of the same name, AppRelo fills in the destination for you (`D:\Program Files\SomeApp`). Programs installed elsewhere, several matching drives, or an already existing destination are left for you to choose; the picker then starts in that drive's `Program Files`.
+
 ## Language
 
 The interface is available in Traditional Chinese and English. Pick **Auto / 繁體中文 / English** with the language box at the top right; the choice is saved in `settings.json` and applies at the next start (Auto follows the Windows display language). Source strings are written in Chinese and wrapped in `Loc.T` / `Loc.F`; the English text lives in `src/Core/Strings.En.cs`. A unit test fails if a string has no English entry or a Chinese string is left outside `Loc`.

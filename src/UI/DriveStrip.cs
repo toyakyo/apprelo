@@ -3,7 +3,7 @@ using AppRelo.Core;
 
 namespace AppRelo.UI;
 
-internal sealed record DriveSnapshot(string Name, string Label, string Format, long Total, long Free)
+internal sealed record DriveSnapshot(string Name, string Label, string Format, long Total, long Free, bool ProgramFolders = false)
 {
     public long Used => Total - Free;
     public double FreeRatio => Total > 0 ? (double)Free / Total : 0;
@@ -27,6 +27,12 @@ internal sealed class DriveStrip : FlowLayoutPanel
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 2000 };
     private readonly List<DriveCard> cards = [];
     private bool refreshing;
+
+    /// <summary>Raised when the user presses the one-click button on a drive card.</summary>
+    public event Action<DriveSnapshot>? CreateProgramFoldersRequested;
+
+    /// <summary>Re-reads the drives now instead of waiting for the next tick.</summary>
+    public void RefreshNow() => _ = RefreshAsync();
 
     public DriveStrip()
     {
@@ -69,7 +75,8 @@ internal sealed class DriveStrip : FlowLayoutPanel
             try
             {
                 if (!drive.IsReady) continue;
-                list.Add(new DriveSnapshot(drive.Name.TrimEnd('\\'), drive.VolumeLabel, drive.DriveFormat, drive.TotalSize, drive.AvailableFreeSpace));
+                list.Add(new DriveSnapshot(drive.Name.TrimEnd('\\'), drive.VolumeLabel, drive.DriveFormat, drive.TotalSize, drive.AvailableFreeSpace,
+                    !Core.ProgramFolders.IsSystemDrive(drive.Name) && Core.ProgramFolders.AllExist(drive.Name)));
             }
             catch (Exception) { /* a drive that disappears while reading is simply skipped */ }
         }
@@ -87,6 +94,7 @@ internal sealed class DriveStrip : FlowLayoutPanel
             foreach (var s in snapshot)
             {
                 var card = new DriveCard(s);
+                card.CreateProgramFoldersRequested += d => CreateProgramFoldersRequested?.Invoke(d);
                 cards.Add(card);
                 Controls.Add(card);
             }
@@ -104,7 +112,11 @@ internal sealed class DriveCard : Control
     private static readonly Color Amber = Color.FromArgb(230, 160, 0);
     private static readonly Color Red = Color.FromArgb(211, 47, 47);
 
+    private const int BaseHeight = 62;
     private readonly ToolTip tip = new();
+    private readonly Button createButton = new() { Height = 24, FlatStyle = FlatStyle.System };
+
+    public event Action<DriveSnapshot>? CreateProgramFoldersRequested;
 
     public DriveSnapshot Snapshot { get; private set; }
 
@@ -112,9 +124,18 @@ internal sealed class DriveCard : Control
     {
         Snapshot = snapshot;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Size = new Size(240, 62);
+        bool offerButton = !ProgramFolders.IsSystemDrive(snapshot.Name);
+        Size = new Size(240, offerButton ? BaseHeight + 30 : BaseHeight);
+        if (offerButton)
+        {
+            createButton.SetBounds(0, BaseHeight + 4, 239, 24);
+            createButton.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            createButton.Click += (_, _) => CreateProgramFoldersRequested?.Invoke(Snapshot);
+            Controls.Add(createButton);
+        }
         Margin = new Padding(0, 0, 8, 6);
         SetTip();
+        UpdateButton();
     }
 
     protected override void Dispose(bool disposing)
@@ -128,7 +149,16 @@ internal sealed class DriveCard : Control
         if (next == Snapshot) return;
         Snapshot = next;
         SetTip();
+        UpdateButton();
         Invalidate();
+    }
+
+    private void UpdateButton()
+    {
+        createButton.Text = Snapshot.ProgramFolders
+            ? Loc.T("「Program Files」資料夾都已建立")
+            : Loc.T("一鍵建立 Program Files 資料夾");
+        createButton.Enabled = !Snapshot.ProgramFolders;
     }
 
     private void SetTip()
@@ -151,7 +181,7 @@ internal sealed class DriveCard : Control
         var s = Snapshot;
         var level = LevelColor(s.Level);
 
-        var card = new Rectangle(0, 0, Width - 1, Height - 1);
+        var card = new Rectangle(0, 0, Width - 1, BaseHeight - 1);
         using (var path = Rounded(card, 8))
         using (var fill = new SolidBrush(SystemColors.ControlLightLight))
         using (var border = new Pen(Color.FromArgb(200, 200, 205)))
@@ -161,8 +191,8 @@ internal sealed class DriveCard : Control
         }
 
         // hard-disk icon: grey body, a slot line and a status light in the drive's colour
-        float iconW = Height * 0.62f, iconH = Height * 0.42f;
-        float ix = 10, iy = (Height - iconH) / 2;
+        float iconW = BaseHeight * 0.62f, iconH = BaseHeight * 0.42f;
+        float ix = 10, iy = (BaseHeight - iconH) / 2;
         var body = new RectangleF(ix, iy, iconW, iconH);
         using (var bodyPath = Rounded(Rectangle.Round(body), 5))
         using (var bodyBrush = new LinearGradientBrush(body, Color.FromArgb(235, 238, 242), Color.FromArgb(150, 158, 170), 90f))

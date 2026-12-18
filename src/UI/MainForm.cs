@@ -105,6 +105,7 @@ internal sealed partial class MainForm : Form
         var row = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        driveStrip.CreateProgramFoldersRequested += CreateProgramFolders;
         row.Controls.Add(driveStrip, 0, 0);
         row.Controls.Add(languagePanel, 1, 0);
         return row;
@@ -216,9 +217,10 @@ internal sealed partial class MainForm : Form
     }
 
     /// <summary>Asks for the parent folder and fills in a destination named like the source. Returns false if cancelled.</summary>
-    private bool PickDestination()
+    private bool PickDestination(string? startIn = null)
     {
         using var dialog = new FolderBrowserDialog { Description = Loc.T("選擇要放到哪個資料夾底下（會在裡面建立和原目錄同名的資料夾）"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
+        if (startIn is not null && Directory.Exists(startIn)) dialog.SelectedPath = startIn;
         if (dialog.ShowDialog(this) != DialogResult.OK) return false;
         string name = Path.GetFileName(source.Text.Trim().Trim('"').TrimEnd('\\'));
         destination.Text = name.Length > 0 ? Path.Combine(dialog.SelectedPath, name) : dialog.SelectedPath;
@@ -561,6 +563,31 @@ internal sealed partial class MainForm : Form
     }
 
     private void AppendLog(string message) => log.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}\r\n");
+
+    /// <summary>The one-click button under a non-Windows drive: creates "Program Files" and "Program Files (x86)" at its root.</summary>
+    private void CreateProgramFolders(DriveSnapshot drive)
+    {
+        string root = ProgramFolders.RootOf(drive.Name);
+        string list = string.Join("\r\n", ProgramFolders.Names.Select(n => "• " + Path.Combine(root, n)));
+        var answer = MessageBox.Show(this,
+            Loc.F("要在 {0} 建立下面兩個資料夾嗎？\r\n\r\n{1}\r\n\r\n好處：\r\n• 搬移時，AppRelo 會依程式原本所在的資料夾（Program Files 或 Program Files (x86)）自動對應到這裡的同名資料夾，不必每次手動選目的地。\r\n• 程式集中放在固定位置，之後好找、好管理，也能一次把 C 槽的空間釋放出來。\r\n• 只會建立空資料夾，不會更動任何現有資料；已經存在的會直接略過。\r\n\r\n要繼續嗎？", drive.Name, list),
+            Loc.T("建立 Program Files 資料夾"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+        if (answer != DialogResult.Yes) return;
+
+        ProgramFoldersResult result;
+        try { result = ProgramFolders.Create(drive.Name); }
+        catch (Exception ex)
+        {
+            Warn(Loc.T("無法建立資料夾"), ex.Message);
+            return;
+        }
+        foreach (string path in result.Created) Log(Loc.F("已建立資料夾：{0}", path));
+        foreach (string path in result.Existing) Log(Loc.F("資料夾已存在：{0}", path));
+        foreach (var (path, error) in result.Failed) Log(Loc.F("無法建立「{0}」：{1}", path, error));
+        if (result.Failed.Count > 0)
+            Warn(Loc.T("無法建立資料夾"), string.Join("\r\n", result.Failed.Select(f => Loc.F("無法建立「{0}」：{1}", f.Path, f.Error))));
+        driveStrip.RefreshNow();
+    }
 
     private void Warn(string title, string message) => MessageBox.Show(this, message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 

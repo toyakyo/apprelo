@@ -268,7 +268,24 @@ internal sealed partial class MainForm
         destination.Clear();
         tabs.SelectedTab = movePage;
         Log(Loc.F("已選擇「{0}」：{1}", app.Name, app.Location));
-        if (PickDestination())
+        var plan = DestinationPlanner.Plan(app.Location, DestinationPlanner.EligibleRoots());
+        if (plan.Destination is not null)
+        {
+            destination.Text = plan.Destination;
+            Log(Loc.F("已依原本的位置自動對應目的地：{0} → {1}", app.Location, plan.Destination));
+            Log(Loc.T("請確認新目錄並關閉程式，然後按「開始搬移」。"));
+            migrateButton.Focus();
+            return;
+        }
+        if (!plan.Standard)
+            Log(Loc.T("這個程式不在預設的 Program Files 位置，請自己選擇目的地。"));
+        else if (plan.Candidates.Count > 1)
+            Log(Loc.T("有不只一個磁碟有對應的 Program Files 資料夾，請自己選擇目的地。"));
+        else if (plan.Candidates.Count == 0)
+            Log(Loc.T("其他磁碟沒有對應的 Program Files 資料夾（可用磁碟卡片下的「一鍵建立」建立），請自己選擇目的地。"));
+        else
+            Log(Loc.T("對應的目的地已經存在，請自己選擇目的地。"));
+        if (PickDestination(plan.SuggestedParent))
         {
             Log(Loc.T("請確認新目錄並關閉程式，然後按「開始搬移」。"));
             migrateButton.Focus();

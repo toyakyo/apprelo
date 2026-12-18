@@ -12,7 +12,7 @@
 
     <!-- The only place the version is written. Bump it on every functional change and add a matching CHANGELOG entry
          (a unit test checks they agree). The assembly, file and product versions are derived from it. -->
-    <Version>0.5.0</Version>
+    <Version>0.7.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>AppRelo</Product>
     <Description>Relocate an application folder to another NTFS volume and keep the original path through a link.</Description>
