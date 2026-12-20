@@ -32,6 +32,7 @@ internal sealed class HeaderBar : Control
         TabStop = false;
     }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int SelectedIndex
     {
         get => selected;

@@ -32,6 +32,7 @@ internal sealed class DriveStrip : FlowLayoutPanel
     private bool refreshing;
 
     /// <summary>False stops the timer and the first read, so a caller (or a test) can supply its own drives through Apply.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool AutoRefresh { get; set; } = true;
 
     /// <summary>Raised on the UI thread when the set of drives changes (and after the first read), e.g. a USB disk is plugged or unplugged.</summary>

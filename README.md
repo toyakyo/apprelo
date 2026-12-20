@@ -73,7 +73,7 @@ The interface is available in Traditional Chinese, English and Japanese. Pick **
 
 ## Build
 
-Requires Windows and the .NET 8 SDK.
+Requires Windows and the .NET 10 SDK. Running AppRelo needs the .NET 10 Desktop Runtime (x64).
 
 ```powershell
 dotnet build .\AppRelo.csproj -c Release
