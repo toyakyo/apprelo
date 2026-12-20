@@ -42,7 +42,7 @@ internal sealed partial class MainForm : Form
     private readonly Button openTargetButton = new() { Text = Loc.T("開啟新目錄"), AutoSize = true };
     private readonly Button refreshButton = new() { Text = Loc.T("重新整理"), AutoSize = true };
 
-    private readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
+    private readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Theme.Pick(Color.White, SystemColors.Window), BorderStyle = BorderStyle.FixedSingle };
 
     public MainForm()
     {
@@ -99,17 +99,19 @@ internal sealed partial class MainForm : Form
 
     // ------------------------------------------------------------------ colours
 
-    private static readonly Color PageBack = Color.FromArgb(244, 246, 249);
+    private static readonly Color PageBack = Theme.Pick(Color.FromArgb(244, 246, 249), SystemColors.Control);
     private static readonly Color Accent = Color.FromArgb(15, 108, 189);
+    private static readonly Color IconColor = Theme.Pick(Color.FromArgb(50, 50, 50), SystemColors.ControlText);
+    private static readonly Color IconDisabledColor = Theme.Pick(Color.FromArgb(160, 160, 160), SystemColors.GrayText);
 
     /// <summary>The main actions are blue, the destructive ones red, so they stand out from the neutral buttons.</summary>
     private void StyleButtons()
     {
         MakePrimary(migrateButton);
-        MakeIconButton(appsRefreshButton, Loc.T("重新整理已安裝程式清單"), ToolIcons.Refresh, Color.FromArgb(50, 50, 50), Color.FromArgb(160, 160, 160), primary: false);
-        MakeIconButton(repairIconsButton, Loc.T("修復圖示：重新尋找沒有圖示（或只有通用圖示）的程式圖示"), ToolIcons.Picture, Color.FromArgb(50, 50, 50), Color.FromArgb(160, 160, 160), primary: false);
-        MakeIconButton(moveAppButton, Loc.T("搬移這個程式…（先選取程式，再選擇要放到哪個磁碟）"), ToolIcons.Move, Color.White, Color.FromArgb(130, 134, 140), primary: true);
-        foreach (var button in new[] { deleteBackupButton, deleteTargetButton }) button.ForeColor = Color.FromArgb(176, 32, 32);
+        MakeIconButton(appsRefreshButton, Loc.T("重新整理已安裝程式清單"), ToolIcons.Refresh, IconColor, IconDisabledColor, primary: false);
+        MakeIconButton(repairIconsButton, Loc.T("修復圖示：重新尋找沒有圖示（或只有通用圖示）的程式圖示"), ToolIcons.Picture, IconColor, IconDisabledColor, primary: false);
+        MakeIconButton(moveAppButton, Loc.T("搬移這個程式…（先選取程式，再選擇要放到哪個磁碟）"), ToolIcons.Move, Theme.Pick(Color.White, SystemColors.ControlText), Theme.Pick(Color.FromArgb(130, 134, 140), SystemColors.GrayText), primary: true);
+        if (!Theme.HighContrast) foreach (var button in new[] { deleteBackupButton, deleteTargetButton }) button.ForeColor = Color.FromArgb(176, 32, 32);
     }
 
     private readonly ToolTip toolTips = new();
@@ -125,13 +127,13 @@ internal sealed partial class MainForm : Form
         button.Margin = new Padding(6, 2, 3, 2);
         button.AccessibleName = tip;
         toolTips.SetToolTip(button, tip);
-        if (primary) { button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderSize = 0; }
+        if (primary && !Theme.HighContrast) { button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderSize = 0; }
         void Paint()
         {
             var old = button.Image;
             button.Image = draw(button.Enabled ? enabledColor : disabledColor, icon);
             old?.Dispose();
-            if (primary) button.BackColor = button.Enabled ? Accent : Color.FromArgb(214, 218, 224);
+            if (primary && !Theme.HighContrast) button.BackColor = button.Enabled ? Accent : Color.FromArgb(214, 218, 224);
         }
         button.EnabledChanged += (_, _) => Paint();
         Paint();
@@ -139,17 +141,44 @@ internal sealed partial class MainForm : Form
 
     private static void MakePrimary(Button button)
     {
+        button.Padding = new Padding(10, 2, 10, 2);
+        // Both fonts are made once and released with the button; making a new one on every enable/disable leaked GDI handles.
+        var regular = button.Font;
+        var bold = new Font(regular, FontStyle.Bold);
+        button.Disposed += (_, _) => bold.Dispose();
+        if (Theme.HighContrast)
+        {
+            // Keep the system button and colours; bold alone marks it as the main action.
+            button.Font = bold;
+            return;
+        }
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 0;
-        button.Padding = new Padding(10, 2, 10, 2);
         void Paint()
         {
             button.BackColor = button.Enabled ? Accent : Color.FromArgb(214, 218, 224);
             button.ForeColor = button.Enabled ? Color.White : Color.FromArgb(130, 134, 140);
-            button.Font = new Font(button.Font, button.Enabled ? FontStyle.Bold : FontStyle.Regular);
+            button.Font = button.Enabled ? bold : regular;
         }
         button.EnabledChanged += (_, _) => Paint();
         Paint();
+    }
+
+    /// <summary>
+    /// Starts a new copy and closes this one. Application.Restart would start the copy while this one still holds the
+    /// single-instance lock, so it would report "already running" and quit; the argument makes it wait for the lock instead.
+    /// </summary>
+    private void RestartApp()
+    {
+        string? exe = Environment.ProcessPath;
+        if (exe is null) { Application.Restart(); return; }
+        try { Process.Start(new ProcessStartInfo(exe, Program.RestartArgument) { UseShellExecute = false })?.Dispose(); }
+        catch (Exception ex)
+        {
+            Warn(Loc.T("語言"), ex.Message);
+            return;
+        }
+        Close();
     }
 
     // ------------------------------------------------------------------ layout
@@ -172,7 +201,7 @@ internal sealed partial class MainForm : Form
                 return;
             }
             var restart = MessageBox.Show(this, Loc.T("語言變更需要重新啟動 AppRelo 才會生效。\r\n\r\n要現在關閉並重新啟動嗎？"), Loc.T("語言"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
-            if (restart == DialogResult.Yes) Application.Restart();
+            if (restart == DialogResult.Yes) RestartApp();
         };
         var languagePanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = new Padding(0) };
         languagePanel.Controls.Add(new Label { Text = Loc.T("語言"), AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
@@ -620,11 +649,11 @@ internal sealed partial class MainForm : Form
                 backup,
                 registry.ActiveCount(r.Id) is > 0 and var changed ? Loc.F("登錄檔已更新 {0} 個值", changed) + (r.LastError is { Length: > 0 } ? Loc.T("；") + r.LastError : "") : r.LastError ?? "",
             ]) { Tag = r };
-            if (r.Status == OperationStatus.Interrupted) item.ForeColor = Color.Firebrick;
+            if (r.Status == OperationStatus.Interrupted) item.ForeColor = Theme.Pick(Color.Firebrick, SystemColors.WindowText);
             if (offlineTargets.Contains(r.Id))
             {
                 item.SubItems[2].Text = Loc.T("目的磁碟不在");
-                item.ForeColor = Color.FromArgb(194, 94, 0);
+                item.ForeColor = Theme.Pick(Color.FromArgb(194, 94, 0), SystemColors.WindowText);
             }
             history.Items.Add(item);
             if (r.Id == selectedId) item.Selected = true;

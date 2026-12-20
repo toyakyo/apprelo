@@ -8,8 +8,13 @@ namespace AppRelo.UI;
 /// </summary>
 internal sealed class HeaderBar : Control
 {
-    public static readonly Color Back = Color.FromArgb(31, 42, 58);
-    private static readonly Color Idle = Color.FromArgb(172, 186, 206);
+    public static readonly Color Back = Theme.Pick(Color.FromArgb(31, 42, 58), SystemColors.Control);
+    private static readonly Color Idle = Theme.Pick(Color.FromArgb(172, 186, 206), SystemColors.ControlText);
+    private static readonly Color Active = Theme.Pick(Color.White, SystemColors.HighlightText);
+    private static readonly Color Brand = Theme.Pick(Color.White, SystemColors.ControlText);
+    private static readonly Color SelectedFill = Theme.Pick(Color.FromArgb(46, 62, 86), SystemColors.Highlight);
+    private static readonly Color HoverFill = Theme.Pick(Color.FromArgb(38, 52, 72), SystemColors.Highlight);
+    private static readonly Color Divider = Theme.Pick(Color.FromArgb(58, 74, 98), SystemColors.ControlText);
     private static readonly Color[] Underline = [Color.FromArgb(84, 170, 240), Color.FromArgb(184, 146, 245), Color.FromArgb(255, 165, 70), Color.FromArgb(90, 205, 130)];
 
     private static readonly Func<Color, int, Bitmap>[] Icons = [ToolIcons.Apps, ToolIcons.Move, ToolIcons.History, ToolIcons.Update];
@@ -70,7 +75,7 @@ internal sealed class HeaderBar : Control
         using (var brand = new Font(Font.FontFamily, Font.Size + 3f, FontStyle.Bold))
         {
             var sz = TextRenderer.MeasureText(g, "AppRelo", brand, Size.Empty, TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, "AppRelo", brand, new Point(x, (Height - sz.Height) / 2), Color.White, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "AppRelo", brand, new Point(x, (Height - sz.Height) / 2), Brand, TextFormatFlags.NoPadding);
             x += sz.Width + LogicalToDeviceUnits(30);
         }
 
@@ -83,15 +88,15 @@ internal sealed class HeaderBar : Control
             int width = padX + iconSize + iconGap + size.Width + padX;
             var rect = new Rectangle(x, 0, width, Height);
             hits.Add(rect);
-            var textColor = isSelected || i == hover ? Color.White : Idle;
+            var textColor = isSelected || i == hover ? Active : Idle;
 
             // selected tab: lighter block; hovered: a faint one. A thin divider after each tab keeps them apart.
             if (isSelected || i == hover)
-                using (var fill = new SolidBrush(isSelected ? Color.FromArgb(46, 62, 86) : Color.FromArgb(38, 52, 72))) g.FillRectangle(fill, rect);
-            using (var line = new Pen(Color.FromArgb(58, 74, 98))) g.DrawLine(line, rect.Right - 1, Height / 5, rect.Right - 1, Height - Height / 5);
+                using (var fill = new SolidBrush(isSelected ? SelectedFill : HoverFill)) g.FillRectangle(fill, rect);
+            using (var line = new Pen(Divider)) g.DrawLine(line, rect.Right - 1, Height / 5, rect.Right - 1, Height - Height / 5);
 
             // icon + text, vertically centred as one group
-            using (var icon = Icons[i % Icons.Length](isSelected || i == hover ? Color.White : Idle, iconSize))
+            using (var icon = Icons[i % Icons.Length](isSelected || i == hover ? Active : Idle, iconSize))
                 g.DrawImage(icon, rect.X + padX, (Height - iconSize) / 2);
             TextRenderer.DrawText(g, titles[i], font, new Point(rect.X + padX + iconSize + iconGap, (Height - size.Height) / 2),
                 textColor, TextFormatFlags.NoPadding);
@@ -99,7 +104,7 @@ internal sealed class HeaderBar : Control
             if (badges.Contains(i))
                 using (var dot = new SolidBrush(Color.FromArgb(255, 99, 71))) { g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.FillEllipse(dot, rect.Right - padX + LogicalToDeviceUnits(4), Height / 2 - iconSize / 2 - LogicalToDeviceUnits(2), LogicalToDeviceUnits(10), LogicalToDeviceUnits(10)); }
             if (isSelected)
-                using (var bar = new SolidBrush(Underline[i % Underline.Length]))
+                using (var bar = new SolidBrush(Theme.Pick(Underline[i % Underline.Length], SystemColors.HighlightText)))
                     g.FillRectangle(bar, rect.X, Height - LogicalToDeviceUnits(4), rect.Width - 1, LogicalToDeviceUnits(4));
             x += width;
         }
@@ -129,7 +134,7 @@ internal sealed class HeaderBar : Control
     /// <summary>Paints the title bar in the band's colour (Windows 11 22000+; older Windows keeps its normal title bar).</summary>
     public static void ApplyTitleBar(Form form)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || Theme.HighContrast) return;
         int dark = 1, caption = ToColorRef(Back), text = ToColorRef(Color.White), border = ToColorRef(Color.FromArgb(48, 62, 84));
         DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int));     // dark caption buttons
         DwmSetWindowAttribute(form.Handle, 35, ref caption, sizeof(int));  // DWMWA_CAPTION_COLOR

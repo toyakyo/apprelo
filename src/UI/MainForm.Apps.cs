@@ -145,7 +145,7 @@ internal sealed partial class MainForm
                 ImageKey = iconKeys.TryGetValue(app, out var key) ? key : DefaultIconKey,
                 ToolTipText = app.Blocked ?? app.Note ?? app.Location,
             };
-            if (app.MovedBy is not null) item.ForeColor = Color.SteelBlue;
+            if (app.MovedBy is not null) item.ForeColor = Theme.Pick(Color.SteelBlue, SystemColors.WindowText);
             else if (app.Blocked is not null) item.ForeColor = SystemColors.GrayText;
             appsList.Items.Add(item);
             if (ReferenceEquals(app, keep)) item.Selected = true;

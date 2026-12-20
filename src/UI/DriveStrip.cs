@@ -172,9 +172,9 @@ internal sealed class DriveStripArea : Panel
 /// <summary>One drive: a small hard-disk icon, its letter and label, a capacity bar and a short text.</summary>
 internal sealed class DriveCard : Control
 {
-    private static readonly Color Green = Color.FromArgb(46, 160, 82);
-    private static readonly Color Amber = Color.FromArgb(230, 160, 0);
-    private static readonly Color Red = Color.FromArgb(211, 47, 47);
+    private static readonly Color Green = Theme.Pick(Color.FromArgb(46, 160, 82), SystemColors.Highlight);
+    private static readonly Color Amber = Theme.Pick(Color.FromArgb(230, 160, 0), SystemColors.Highlight);
+    private static readonly Color Red = Theme.Pick(Color.FromArgb(211, 47, 47), SystemColors.Highlight);
 
     private const int BaseHeight = 62;
     private readonly ToolTip tip = new();
@@ -258,8 +258,8 @@ internal sealed class DriveCard : Control
 
         var card = new Rectangle(0, 0, Width - 1, BaseHeight - 1);
         using (var path = Rounded(card, 8))
-        using (var fill = new SolidBrush(SystemColors.ControlLightLight))
-        using (var border = new Pen(Color.FromArgb(200, 200, 205)))
+        using (var fill = new SolidBrush(Theme.Pick(SystemColors.ControlLightLight, SystemColors.Window)))
+        using (var border = new Pen(Theme.Pick(Color.FromArgb(200, 200, 205), SystemColors.WindowText)))
         {
             g.FillPath(fill, path);
             g.DrawPath(border, path);
@@ -288,14 +288,19 @@ internal sealed class DriveCard : Control
         {
             string title = s.Label.Length > 0 ? $"{s.Name}  {s.Label}" : s.Name;
             if (s.External) title += "  [" + Loc.T("外接") + "]";
-            TextRenderer.DrawText(g, title, boldFont, new Rectangle((int)tx, 6, (int)tw, 18), ForeColor,
+            TextRenderer.DrawText(g, title, boldFont, new Rectangle((int)tx, 6, (int)tw, 18), Theme.Pick(ForeColor, SystemColors.WindowText),
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
 
             // capacity bar: filled part is the used space
             var bar = new Rectangle((int)tx, 27, (int)tw, 9);
             using (var track = Rounded(bar, 4))
-            using (var trackBrush = new SolidBrush(Color.FromArgb(222, 225, 230)))
+            using (var trackBrush = new SolidBrush(Theme.Pick(Color.FromArgb(222, 225, 230), SystemColors.Window)))
+            {
                 g.FillPath(trackBrush, track);
+                if (Theme.HighContrast)
+                    using (var trackPen = new Pen(SystemColors.WindowText))
+                        g.DrawPath(trackPen, track);
+            }
             int usedWidth = s.Total > 0 ? (int)Math.Round(bar.Width * (double)s.Used / s.Total) : 0;
             if (usedWidth > 0)
             {
@@ -307,7 +312,7 @@ internal sealed class DriveCard : Control
 
             string text = !s.Ready ? Loc.T("沒有光碟") : Loc.F("剩餘 {0} / {1}", AppInfo.FormatBytes(s.Free), AppInfo.FormatBytes(s.Total));
             TextRenderer.DrawText(g, text, smallFont, new Rectangle((int)tx, 40, (int)tw, 16),
-                s.Level == DriveLevel.Critical ? Red : SystemColors.GrayText,
+                Theme.HighContrast ? SystemColors.WindowText : s.Level == DriveLevel.Critical ? Red : SystemColors.GrayText,
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
         }
         finally { boldFont.Dispose(); smallFont.Dispose(); }

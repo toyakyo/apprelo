@@ -87,7 +87,7 @@ internal sealed class RegistryReviewDialog : Form
         if (account.Length > 0)
             top.Controls.Add(Paragraph(Loc.F("「HKCU」的設定來自目前執行 AppRelo 的帳戶：{0}", account), width, bold: false, gray: true));
         if (AccountInfo.Differ(account, desktop))
-            top.Controls.Add(Paragraph(Loc.F("⚠ 目前登入桌面的帳戶是 {0}，和上面的帳戶不同。{0} 自己的 HKCU 設定不會被搜尋，也不會被更新。", desktop), width, bold: true, color: Color.FromArgb(194, 94, 0)));
+            top.Controls.Add(Paragraph(Loc.F("⚠ 目前登入桌面的帳戶是 {0}，和上面的帳戶不同。{0} 自己的 HKCU 設定不會被搜尋，也不會被更新。", desktop), width, bold: true, color: Theme.Pick(Color.FromArgb(194, 94, 0), SystemColors.ControlText)));
         if (scan.Unreadable > 0)
             top.Controls.Add(Paragraph(Loc.F("有 {0} 處因權限或讀取問題被略過。", scan.Unreadable), width, bold: false, gray: true));
 
@@ -104,10 +104,13 @@ internal sealed class RegistryReviewDialog : Form
         var cancel = new Button { Text = Loc.T("取消"), AutoSize = true, MinimumSize = new Size(88, 30), DialogResult = DialogResult.Cancel };
         selectAll.Click += (_, _) => SetAll(true);
         selectNone.Click += (_, _) => SetAll(false);
-        apply.BackColor = Color.FromArgb(15, 108, 189);
-        apply.ForeColor = Color.White;
-        apply.FlatStyle = FlatStyle.Flat;
-        apply.FlatAppearance.BorderSize = 0;
+        if (!Theme.HighContrast)
+        {
+            apply.BackColor = Color.FromArgb(15, 108, 189);
+            apply.ForeColor = Color.White;
+            apply.FlatStyle = FlatStyle.Flat;
+            apply.FlatAppearance.BorderSize = 0;
+        }
         apply.Font = new Font(Font, FontStyle.Bold);
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 10, 0, 0) };

@@ -82,6 +82,22 @@ dotnet run --project .\AppRelo.csproj
 
 The version is written in one place, `<Version>` in `AppRelo.csproj`; bump it with every functional change and add a matching entry to `CHANGELOG.md` (a unit test checks that they agree).
 
+## Publish
+
+Framework-dependent single file (small, needs the .NET 10 Desktop Runtime x64 on the target PC):
+
+```powershell
+dotnet publish .\AppRelo.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+```
+
+Self-contained single file (no runtime to install, larger download):
+
+```powershell
+dotnet publish .\AppRelo.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+```
+
+Both write `AppRelo.exe` to `bin\Release\net10.0-windows\win-x64\publish\`. Trimming and Native AOT are not supported for Windows Forms, so the self-contained file carries the whole runtime.
+
 ## Tests
 
 ```powershell
