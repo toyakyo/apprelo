@@ -13,7 +13,7 @@ internal sealed partial class MainForm
     private readonly Button openReleaseButton = new() { Text = Loc.T("開啟下載頁面"), AutoSize = true, Enabled = false };
     private readonly Label updateStatus = new() { AutoSize = true, MaximumSize = new Size(900, 0), Font = new Font("Microsoft JhengHei UI", 11F, FontStyle.Bold) };
     private readonly Label updateDetail = new() { AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = SystemColors.GrayText };
-    private readonly TextBox releaseNotes = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Color.White };
+    private readonly TextBox releaseNotes = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Theme.Pick(Color.White, SystemColors.Window) };
     private string releasePage = UpdateChecker.ReleasesPage;
     private bool checkingUpdate;
     private int updatePageIndex => tabs.TabPages.IndexOf(updatePage);
@@ -90,7 +90,7 @@ internal sealed partial class MainForm
         {
             case UpdateStatus.Newer:
                 updateStatus.Text = Loc.F("有新版本：{0}（目前 {1}）", result.Release!.Version, AppInfo.Version);
-                updateStatus.ForeColor = Color.FromArgb(30, 130, 76);
+                updateStatus.ForeColor = Theme.Pick(Color.FromArgb(30, 130, 76), SystemColors.ControlText);
                 ShowLastCheck();
                 Log(Loc.F("有新版本 {0} 可以下載，請到「更新」頁籤查看。", result.Release.Version));
                 break;
@@ -107,7 +107,7 @@ internal sealed partial class MainForm
                 if (manual)
                 {
                     updateStatus.Text = Loc.T("無法檢查更新");
-                    updateStatus.ForeColor = Color.Firebrick;
+                    updateStatus.ForeColor = Theme.Pick(Color.Firebrick, SystemColors.ControlText);
                     updateDetail.Text = result.Error;
                 }
                 else Log(Loc.F("啟動時檢查更新失敗：{0}", result.Error));

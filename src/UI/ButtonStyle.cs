@@ -10,6 +10,7 @@ internal static class ButtonStyle
     public static void Neutral(Button button)
     {
         if (button.FlatStyle == FlatStyle.Flat) return; // already styled (primary or icon buttons)
+        if (Theme.HighContrast) return;                  // keep the system button in high contrast
         button.FlatStyle = FlatStyle.Flat;
         button.UseVisualStyleBackColor = false;
         button.BackColor = Color.White;

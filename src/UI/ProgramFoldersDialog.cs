@@ -36,7 +36,7 @@ internal sealed class ProgramFoldersDialog : Form
         {
             AutoSize = true,
             Text = string.Join(Environment.NewLine, folders),
-            BackColor = Color.FromArgb(243, 243, 243),
+            BackColor = Theme.Pick(Color.FromArgb(243, 243, 243), SystemColors.Window),
             Padding = new Padding(10, 7, 10, 7),
             Margin = new Padding(0, 0, 0, 14),
             Font = new Font("Consolas", Font.Size + 0.5f),

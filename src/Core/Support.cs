@@ -27,14 +27,17 @@ internal static class AppLog
 {
     private static readonly object Gate = new();
 
+    /// <summary>The folder that holds the daily log files.</summary>
+    public static string Directory => Path.Combine(Journal.DataDirectory, "logs");
+
     public static void Write(string message)
     {
         try
         {
             lock (Gate)
             {
-                string dir = Path.Combine(Journal.DataDirectory, "logs");
-                Directory.CreateDirectory(dir);
+                string dir = Directory;
+                System.IO.Directory.CreateDirectory(dir);
                 File.AppendAllText(Path.Combine(dir, $"{DateTime.Now:yyyy-MM-dd}.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
             }
         }

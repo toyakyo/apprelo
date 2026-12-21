@@ -480,5 +480,13 @@ internal static partial class Strings
         ["；"] = "; ",
         [@"例：C:\Program Files\SomeApp"] = "e.g. C:\\Program Files\\SomeApp",
         [@"例：D:\Apps\SomeApp（必須尚不存在，會自動建立）"] = "e.g. D:\\Apps\\SomeApp (must not exist yet; it is created automatically)",
+        ["AppRelo 發生未預期的錯誤，必須關閉。"] = "AppRelo ran into an unexpected error and has to close.",
+        ["AppRelo 發生未預期的錯誤。"] = "AppRelo ran into an unexpected error.",
+        ["詳細內容已寫入紀錄檔：{0}"] = "The details were written to the log in: {0}",
+        ["若剛才正在搬移或還原，請重新開啟 AppRelo，到「紀錄與還原」檢查那一筆紀錄。"] = "If a move or rollback was running, reopen AppRelo and check that entry in “History & rollback”.",
+        ["未預期的錯誤（{0}）：{1}"] = "Unexpected error ({0}): {1}",
+        ["程式即將關閉"] = "closing",
+        ["介面"] = "interface",
+        ["背景工作"] = "background task",
     };
 }
