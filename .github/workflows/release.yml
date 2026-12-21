@@ -1,0 +1,56 @@
+name: Release
+
+# Pushing a tag such as v1.2.3 (matching <Version> in AppRelo.csproj) tests, builds and publishes that release.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the tag matches the project version
+        id: version
+        run: |
+          $version = ([xml](Get-Content AppRelo.csproj)).Project.PropertyGroup.Version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Run unit tests
+        run: dotnet test tests/AppRelo.Tests/AppRelo.Tests.csproj -c Release
+
+      - name: Publish (needs the .NET 10 Desktop Runtime)
+        run: >
+          dotnet publish AppRelo.csproj -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true -p:DebugType=none -o out/needs-dotnet10
+
+      - name: Publish (self-contained, no runtime needed)
+        run: >
+          dotnet publish AppRelo.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o out/self-contained
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $assets = foreach ($kind in 'self-contained', 'needs-dotnet10') {
+            Copy-Item LICENSE, README.md, CHANGELOG.md -Destination "out/$kind"
+            $zip = "out/AppRelo-$env:VERSION-win-x64-$kind.zip"
+            Compress-Archive -Path "out/$kind/*" -DestinationPath $zip
+            $zip
+          }
+          $previous = (gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName') -replace '^v', ''
+          ./tools/release-notes.ps1 -Version $env:VERSION -Previous "$previous" -Assets $assets -OutFile out/notes.md
+          gh release create $env:GITHUB_REF_NAME $assets --verify-tag --title "AppRelo $env:VERSION" --notes-file out/notes.md
