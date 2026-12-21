@@ -124,3 +124,7 @@ Shipped versions are listed in [CHANGELOG.md](CHANGELOG.md); the current release
 - [Microsoft: Hard links and junctions](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links)
 - [Microsoft: Create symbolic links privilege](https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/create-symbolic-links)
 - [Microsoft: Restart Manager](https://learn.microsoft.com/en-us/windows/win32/rstmgr/restart-manager-portal)
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Toya Kyo (Go-OnSoft)
